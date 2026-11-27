@@ -308,26 +308,51 @@ def f3_run_config(output_dir: Path, seed: int, overrides: dict | None = None):
     s = {**F3_SETTINGS, **(overrides or {})}
     keep = {k: v for k, v in s.items() if k != "model"}
     return FR.RunConfig(model=s["model"], output_dir=str(output_dir), seeds=[int(seed)], bootstrap=0, overwrite=True,
-                        save_checkpoints=False, memory_check=False, **keep)
+                        save_checkpoints=True, memory_check=False, **keep)
+
+
+def truncate_records(records) -> list[dict]:
+    """Views of full-length records cut at B4's horizon min(length, task_min_step), as the fusion runner loads
+    seen_val (horizon="task_min_step")."""
+    out = []
+    for r in records:
+        h = min(int(r["mask"].sum()), int(r["task_min_steps"][0]))
+        out.append({**r, "features": r["features"][:, :h], "mask": r["mask"][:, :h]})
+    return out
 
 
 def run_f3(train_records, test_records, seed: int, run_dir: Path, overrides: dict | None = None, label: str = "F3"):
-    """One F3 fusion_runner run on the fold's records ("train" = 6 training tasks, "seen_val" = held-out task).
-    The runner draws its early-stopping holdout from "train" (fusion_runner.holdout_split); "seen_val" only feeds its
-    per-epoch learning curve, never the selection (early stopping on the train holdout loss is on).
-    Returns (per-step scores of the held-out episodes, the seed's metrics.json)."""
+    """One F3 fusion_runner run on the fold's records ("train" = 6 training tasks, "seen_val" = the held-out task cut
+    at min(length, task_min_step), as the runner loads seen_val). The runner draws its early-stopping holdout from
+    "train" (fusion_runner.holdout_split); "seen_val" only feeds its per-epoch learning curve, never the selection
+    (early stopping on the train holdout loss is on).
+
+    test_records are FULL length. The trained model (the runner's checkpoint) then scores every held-out step, so the
+    saved per-step scores cover each whole rollout; their prefix up to the horizon must equal the runner's own scores.
+    Returns (full-length per-step scores of the held-out episodes, the seed's metrics.json)."""
+    import torch
     from failure_prob import fusion_runner as FR
+    from failure_prob.models import get_model
     cfg = f3_run_config(run_dir, seed, overrides)
     if cfg.select_best_epoch or not cfg.early_stopping_patience:
         raise ValueError("F3 in LOTO must select by early stopping on the training holdout")
-    FR.run(cfg, splits={"train": list(train_records), "seen_val": list(test_records)},
+    FR.run(cfg, splits={"train": list(train_records), "seen_val": truncate_records(test_records)},
            provenance={"source": "LOTO fold records (fold z-score statistics)", "split_label": "LOTO fold"},
            label=label)
-    d = FR.load_step_scores(Path(run_dir) / f"seed{seed}" / FR.STEP_SCORES)
+    seed_dir = Path(run_dir) / f"seed{seed}"
+    d = FR.load_step_scores(seed_dir / FR.STEP_SCORES)
     pos = {t: i for i, t in enumerate(d.trajectory_ids)}
-    order = [pos[r["trajectory_ids"][0]] for r in test_records]
-    metrics = json.loads((Path(run_dir) / f"seed{seed}" / "metrics.json").read_text())
-    return [np.asarray(d.step_scores[i], np.float64) for i in order], metrics
+    runner = [np.asarray(d.step_scores[pos[r["trajectory_ids"][0]]], np.float64) for r in test_records]
+    ckpt = torch.load(seed_dir / "model.pt", map_location="cpu")
+    model = get_model(ckpt["model"], **ckpt["model_kwargs"])
+    model.load_state_dict(ckpt["model_state"])
+    full = [x.numpy().astype(np.float64) for x in FR.timestep_logits(model, list(test_records), cfg.batch_size)]
+    for r, f, s in zip(test_records, full, runner):
+        if len(f) != int(r["mask"].sum()) or not np.allclose(f[:len(s)], s, atol=1e-4, rtol=1e-4):
+            raise RuntimeError(f"F3 full-length rescoring of {r['trajectory_ids'][0]} disagrees with the runner's "
+                               "scores before the horizon")
+    metrics = json.loads((seed_dir / "metrics.json").read_text())
+    return full, metrics
 
 
 # ----------------------------------------------------------------------------------------------- run
@@ -458,8 +483,7 @@ def run_detector(cfg: LotoConfig, detector: str, out_root: Path, loader: Path = 
         if f.held_out not in todo:
             continue
         t1 = time.time()
-        test_horizon = "task_min_step" if detector == F3 else "full"   # F3: as the fusion runner loads seen_val
-        train, test, stats = source.fold_records(f, test_horizon)
+        train, test, stats = source.fold_records(f, "full")   # held-out scores cover every step of each rollout
         _check_fold_records(f, train, test)
         digest = stats_digest(stats) if detector != AVG else hashlib.sha256("".join(stats).encode()).hexdigest()[:16]
         n_stat_rows = int(stats[0][2]) if detector != AVG else int(sum(r["features"].shape[1] for r in train))
@@ -491,11 +515,12 @@ def run_detector(cfg: LotoConfig, detector: str, out_root: Path, loader: Path = 
                 fit_info = dict(fitted.fit_info)
                 fit_info.pop("train_loss", None)
             fit_s = time.time() - t2
+            scores = [np.asarray(x, np.float32).astype(np.float64) for x in scores]   # exactly what is saved
             data_in = EvalInput(scores, labels, horizons, task_ids, ids)
             ep_scores = episode_scores(scores, horizons)
             roc, pr, tpr = _ranking_metrics(labels.astype(int), ep_scores)
             path = row_path(det_dir, f.held_out, seed)
-            ds._save_eval_input(ds.scores_path(path), data_in)       # before the row: a completed row has scores
+            save_scores(ds.scores_path(path), data_in, ep_scores)   # before the row: a completed row has scores
             row = {"experiment": EXPERIMENT, "detector": detector, "layer": doc.get("layer"),
                    "layer_name": doc["layer_name"], "held_out_task": f.held_out, "seed": int(seed),
                    "train_tasks": list(f.train_tasks), "TEMPORARY": bool(doc["temporary"]),
@@ -522,6 +547,19 @@ def run_detector(cfg: LotoConfig, detector: str, out_root: Path, loader: Path = 
             source.acc.pop(f.held_out, None)                       # this fold's average is no longer needed
     write_rows_csv(det_dir)
     return rows
+
+
+def save_scores(path: Path, data: EvalInput, ep_scores: np.ndarray) -> None:
+    """The held-out task's OOF scores: per-step scores of every episode up to its FULL length (flat float32
+    `step_scores` + `offsets`, the depth sweep's layout, readable with depth_sweep.load_eval_input), labels, B4
+    horizons, task and trajectory ids, and `episode_scores` (B4: max step score over [0, horizon))."""
+    lengths = np.array([len(x) for x in data.step_scores], dtype=np.int64)
+    ds._write_npz_atomic(path, step_scores=np.concatenate([np.asarray(x, np.float32).reshape(-1)
+                                                           for x in data.step_scores]),
+                         offsets=np.concatenate([[0], np.cumsum(lengths)]), labels=np.asarray(data.labels, np.float32),
+                         horizons=np.asarray(data.horizons, np.int64), task_ids=np.asarray(data.task_ids, np.int64),
+                         trajectory_ids=np.asarray(data.trajectory_ids, dtype=str),
+                         episode_scores=np.asarray(ep_scores, np.float64))
 
 
 def load_rows(det_dir: Path) -> list[dict]:

@@ -44,7 +44,9 @@ Code: `failure_prob/engine/loto.py` (protocol, metrics), `scripts/loto.py` (CLI)
     - `train` = the 6 training tasks, already z-scored with the fold statistics;
     - `seen_val` = the held-out task, cut at `min(length, task_min_step)` as the runner loads seen_val.
 
-    No change to the fusion runner was needed. Its early-stopping holdout is drawn from the records it is given as
+    No change to the fusion runner was needed. Afterwards the runner's checkpoint scores every step of the held-out
+    rollouts, so F3's saved per-step scores also cover full rollouts. Their prefix up to the horizon must equal the
+    runner's own scores; the run checks this. Its early-stopping holdout is drawn from the records it is given as
     `train` (`fusion_runner.holdout_split`), so it is the fold holdout. The runner also scores its `seen_val` (here: the
     held-out task) after every epoch, but only for its learning curve. Selection is by early stopping on the training
     holdout (`select_best_epoch` is off and is checked).
@@ -147,9 +149,12 @@ Exit codes: 2 bad configuration, 3 aggregate without matplotlib (tables still wr
     rows/task{T}_seed{S}.json        one row per (held-out task, seed): train tasks, holdout ids, fold-stat digest,
                                      held-out AUC, fit info (epochs, best epoch), timing, peak RSS, commit, job ids,
                                      "completed": true
-    rows/task{T}_seed{S}.scores.npz  the held-out task's per-step scores, labels, horizons, task and trajectory ids
+    rows/task{T}_seed{S}.scores.npz  the held-out task's OOF scores: per-step scores up to each episode's FULL length
+                                     (flat float32 `step_scores` + `offsets`), `episode_scores` (B4), labels,
+                                     `horizons` (min(length, task_min_step)), task and trajectory ids
     rows.csv                         the detector's rows (no job ids, no holdout id lists)
-    fusion_runs/task{T}_seed{S}/     F3 only: the fusion runner's own output (config, metrics, learning curve)
+    fusion_runs/task{T}_seed{S}/     F3 only: the fusion runner's own output (config, metrics, learning curve,
+                                     model.pt checkpoint, ~3 MB)
   oof_rows.csv                       every row of every detector
   oof_episode_scores.csv             detector, seed, trajectory_id, task_id, failure, OOF episode score (B4)
   summary.csv                        per detector: {roc_auc, pr_auc, tpr_at_5_fpr, roc_auc_taskmean} mean / std /
@@ -159,6 +164,11 @@ Exit codes: 2 bad configuration, 3 aggregate without matplotlib (tables still wr
   loto_depth_curve.png               pooled and task-mean OOF ROC-AUC per layer (seed band, CI bars; diamond = L33),
                                      avg and F3 as reference lines
 ```
+
+**Per-step OOF scores for early-detection analyses.** Every `.scores.npz` holds the per-step scores of each held-out
+episode up to its full length. Read it with `depth_sweep.load_eval_input` or plain `np.load`: episode `i` is
+`step_scores[offsets[i]:offsets[i + 1]]`. For early detection at a fraction `q` of the B4 horizon, use
+`max(step_scores_i[:ceil(q * horizons[i])])`. `max(step_scores_i[:horizons[i]])` equals `episode_scores[i]` (tested).
 
 Rows made with settings other than the locked ones (only possible from Python, for tests) are marked TEMPORARY in
 every file and in the plot title. The CLI has no way to change the probe or F3 settings.

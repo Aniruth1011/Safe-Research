@@ -92,8 +92,29 @@ def test_scores_use_the_b4_horizon(cache, run_root):
         want = [min(int(eps.at[t, "length"]), int(eps.at[t, "task_min_step"])) for t in d.trajectory_ids]
         assert list(d.horizons) == want and set(d.task_ids) == {4}
         lengths = [len(s) for s in d.step_scores]
-        full = [int(eps.at[t, "length"]) for t in d.trajectory_ids]
-        assert lengths == (full if det == "L02" else want)   # layer probes score whole rollouts, F3 the horizon
+        assert lengths == [int(eps.at[t, "length"]) for t in d.trajectory_ids]   # whole rollouts are scored
+
+
+def test_per_step_oof_scores_cover_full_rollouts_and_their_max_to_the_horizon_is_the_episode_score(cache, run_root):
+    """Per-step OOF scores are saved up to each episode's full length (for early-detection analyses at fractions of
+    the B4 horizon); their max over [0, horizon) is the saved episode score, in the fold file and in the OOF table."""
+    eps = _eps(cache).set_index("trajectory_id")
+    L.aggregate(run_root, reference="L04", bootstrap=0, plot=False, log=quiet)
+    table = pd.read_csv(run_root / "oof_episode_scores.csv").set_index(["detector", "seed", "trajectory_id"])
+    for det in ("L02", "L04", "avg", "F3"):
+        for seed in (0, 1):
+            for t in SEEN:
+                path = run_root / det / "rows" / f"task{t}_seed{seed}.scores.npz"
+                with np.load(path) as z:
+                    flat, off, hz, ep_scores = z["step_scores"], z["offsets"], z["horizons"], z["episode_scores"]
+                    ids = [str(x) for x in z["trajectory_ids"]]
+                    assert flat.dtype == np.float32 and off[-1] == flat.size
+                for i, tid in enumerate(ids):
+                    steps = flat[off[i]:off[i + 1]]
+                    assert len(steps) == int(eps.at[tid, "length"])
+                    assert hz[i] == min(int(eps.at[tid, "length"]), int(eps.at[tid, "task_min_step"]))
+                    assert float(steps[:hz[i]].max()) == ep_scores[i]
+                    assert table.loc[(det, seed, tid), "episode_score"] == pytest.approx(ep_scores[i], abs=1e-12)
 
 
 def test_rerun_reuses_completed_rows_and_a_fixed_seed_is_deterministic(cache, run_root, tmp_path):
@@ -262,7 +283,7 @@ def test_perturbing_the_held_out_task_changes_nothing_the_fold_trains_on(cache, 
 
     monkeypatch.setattr(FR, "train_one", capture)
     for data, d in ((a, "fa"), (b, "fb")):
-        tr, te, _ = L.LayerSource(data, F3_TINY["layers"]).fold_records(fold, "task_min_step")
+        tr, te, _ = L.LayerSource(data, F3_TINY["layers"]).fold_records(fold)
         L.run_f3(tr, te, 0, tmp_path / d, F3_TINY)
     assert len(states) == 2 and all(torch.equal(states[0][k], states[1][k]) for k in states[0])
 
