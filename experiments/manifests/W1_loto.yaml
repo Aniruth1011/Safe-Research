@@ -1,0 +1,23 @@
+experiment:
+  id: W1
+  name: leave_one_task_out_seen_tasks
+  owner: Akash
+  status: VALIDATED
+  what: leave-one-task-out over the 7 seen tasks {1,2,4,6,7,8,9}; 7 folds, each trains on the other 6 tasks (all train + seen_val episodes) and scores the held-out task; out-of-fold scores for all 350 seen episodes per detector and seed
+  detectors:
+    layers: L00-L33, locked B6 probe (framework_mlp, B6_SETTINGS), mean pooling, fold z-scored
+    avg: all-layer average (mean of fold z-scored layers 1-31 and 33), B6 probe
+    F3: static_weight_fusion, proj_dim 64, L3 + L21 + L31, F3 settings of docs/results/fusion_F1_F2_F3_F6.md, through fusion_runner
+  implementation_files:
+    - failure_prob/engine/loto.py
+    - scripts/loto.py
+    - scripts/carc/loto.slurm
+    - scripts/carc/submit_loto.sh
+  tests:
+    - python -m pytest -q tests/test_loto.py
+  depends_on: [B4 evaluator, B5 standardization definition, B6 probe, S5 all-layer average, F3 configuration]
+  protocol: per fold, z-score statistics from the 6 training tasks only (step rows, build_cache norm_stats definition; cache norm_stats never read); B6 early-stopping holdout 15% of the fold's training episodes stratified by task x outcome; B4 scoring at min(length, task_min_step); seeds 0/1/2; train and seen_val only
+  metrics: pooled OOF ROC-AUC (mean +- std over seeds), per-task and task-mean ROC-AUC, PR-AUC, TPR@5%FPR, 95% stratified bootstrap CIs (1000 resamples), paired bootstrap vs L32 (delta, CI, two-sided p)
+  carc: scripts/carc/submit_loto.sh --account <account> (LOTO_PYTHON, LOTO_CACHE_DIR, LOTO_OUT exported)
+  doc: docs/loto.md
+  note: Validated on synthetic caches only; not trained or evaluated on the real cache.
