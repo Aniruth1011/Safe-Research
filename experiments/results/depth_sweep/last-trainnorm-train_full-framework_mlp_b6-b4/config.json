@@ -1,0 +1,32 @@
+{
+  "cache": {
+    "cache_version": "v1",
+    "created_utc": "2026-11-11T20:09:00+00:00",
+    "manifest_sha256": "4a671447e699ed321b4e104634e0dfde270b1540b5e8099db6e3f661848a122e"
+  },
+  "evaluator": "b4",
+  "evaluator_name": "episode_max_at_task_min_step_v1",
+  "evaluator_temporary": false,
+  "normalize": true,
+  "pool": "last",
+  "probe": "framework_mlp",
+  "probe_name": "framework_mlp",
+  "probe_settings": {
+    "batch_size": 8,
+    "dropout": 0.1,
+    "early_stopping_patience": 10,
+    "epochs": 150,
+    "es_holdout_fraction": 0.15,
+    "es_min_delta": 0.0,
+    "es_monitor": "loss",
+    "hidden_dim": 64,
+    "lr": 0.0003
+  },
+  "probe_temporary": false,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "train_horizon": "full"
+}
