@@ -21,3 +21,25 @@ experiment:
   carc: scripts/carc/submit_loto.sh --account <account> (LOTO_PYTHON, LOTO_CACHE_DIR, LOTO_OUT exported)
   doc: docs/loto.md
   note: Validated on synthetic caches only; not trained or evaluated on the real cache.
+second_pass:
+  id: W1_emL
+  name: loto_early_middle_plus_late
+  owner: Akash
+  status: VALIDATED
+  pre_registered: one early-middle + one late layer per outer LOTO fold, chosen by a nested inner LOTO over the fold's 6 training tasks; no other variants
+  selection: candidates EM {1..20} and LATE {27..33}; inner folds train on 5 tasks (stats + B6 holdout from those 5), score the 6th; inner pooled OOF ROC-AUC (B4), mean over seeds 0-2; argmax per group, ties within 0.1 pp -> later layer; the outer held-out task is never used
+  detectors:
+    EMLF3: F3 static_weight_fusion (F3 settings, proj_dim 64) on [em*(k), late*(k)] per outer fold, through fusion_runner
+    EMLscore: B6 probes on em*(k) and late*(k); each probe's step scores z-scored with the mean/std of its step scores over the 6 training tasks' episodes; mean of the two; B4 max over the horizon
+  implementation_files:
+    - failure_prob/engine/loto_emL.py
+    - failure_prob/engine/loto.py (EMLF3/EMLscore names, LayerSource(arrays=, sums=), aggregate(extra_dirs=))
+    - scripts/loto.py (eml-inner, eml-select, eml-run, eml-candidates, aggregate --base-out)
+    - scripts/carc/loto_emL.slurm
+    - scripts/carc/submit_loto_emL.sh
+  tests:
+    - python -m pytest -q tests/test_loto_emL.py tests/test_loto.py
+  depends_on: [W1 first pass (L32 reference, read-only via LOTO_BASE_OUT), B4 evaluator, B6 probe, F3 configuration]
+  carc: scripts/carc/submit_loto_emL.sh [--account <account>] (LOTO_PYTHON, LOTO_CACHE_DIR, LOTO_OUT = new folder, LOTO_BASE_OUT = first-pass folder exported)
+  doc: docs/loto.md (section "EM+L (second pass)")
+  note: Validated on synthetic caches only; not trained or evaluated on the real cache. EMLscore retrains its per-layer probes (the first pass saved no models or training-episode scores) and records whether they reproduce the first-pass L{l} scores.

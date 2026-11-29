@@ -49,6 +49,7 @@ EXPERIMENT = "W1_loto_seen_tasks"
 STD_FLOOR = 1e-6                     # collection/load_cache.py SharedCache.norm_stats
 AVG = "avg"
 F3 = "F3"
+EMLF3, EMLSCORE = "EMLF3", "EMLscore"  # EM+L second pass (failure_prob/engine/loto_emL.py); aggregated like the rest
 REFERENCE = "L32"                    # SAFE's feature (final layer after the norm)
 TRAIN_HORIZON = "full"               # as the depth sweep (R1) and the fusion runner's default
 METRICS = ("roc_auc", "pr_auc", "tpr_at_5_fpr", "roc_auc_taskmean")
@@ -71,10 +72,13 @@ def detector_names(n_layers: int = 34) -> list[str]:
 
 
 def parse_detector(token) -> str:
-    """'7', 'L7', 'L07' -> 'L07'; 'avg' -> 'avg'; 'F3'/'f3' -> 'F3'."""
+    """'7', 'L7', 'L07' -> 'L07'; 'avg' -> 'avg'; 'F3'/'f3' -> 'F3'; 'EMLF3' / 'EMLscore' (any case) as named."""
     t = str(token).strip()
     if t.lower() == AVG:
         return AVG
+    for name in (EMLF3, EMLSCORE):
+        if t.lower() == name.lower():
+            return name
     if t.upper() == F3:
         return F3
     digits = t[1:] if t[:1] in ("L", "l") else t
@@ -210,12 +214,15 @@ def _stop(ep, horizon: str) -> int:
 
 
 class LayerSource:
-    """Raw float16 features of one or more layers (both seen splits), and per-task sums for the fold statistics."""
+    """Raw float16 features of one or more layers (both seen splits), and per-task sums for the fold statistics.
+    `arrays` / `sums` (one per layer, as read_layer / task_sums return them) reuse layers that are already in memory."""
 
-    def __init__(self, data: LotoData, layers: list[int]):
+    def __init__(self, data: LotoData, layers: list[int], arrays: list | None = None, sums: list | None = None):
         self.data, self.layers = data, [int(l) for l in layers]
-        self.arrays = [data.read_layer(l) for l in self.layers]
-        self.sums = [task_sums(data.episodes, a) for a in self.arrays]
+        self.arrays = list(arrays) if arrays is not None else [data.read_layer(l) for l in self.layers]
+        self.sums = list(sums) if sums is not None else [task_sums(data.episodes, a) for a in self.arrays]
+        if len(self.arrays) != len(self.layers) or len(self.sums) != len(self.layers):
+            raise ValueError("LayerSource: one array and one sums table per layer")
 
     def stats(self, fold: Fold) -> list[tuple[np.ndarray, np.ndarray, int]]:
         return [fold_stats(s, fold.train_tasks) for s in self.sums]
@@ -363,19 +370,24 @@ class LotoConfig:
     seeds: tuple[int, ...] = tuple(TRAIN_SEEDS)
 
 
+def _base_doc(cfg: LotoConfig, detector: str, data: LotoData, folds: list[Fold]) -> dict:
+    """The part of a detector's config.json every LOTO detector shares (folds, splits, normalization, holdout)."""
+    return {"experiment": EXPERIMENT, "detector": detector, "pool": cfg.pool, "cache": data.identity(),
+            "folds": [{"held_out": f.held_out, "train_tasks": list(f.train_tasks),
+                       "test_trajectory_ids": data.episodes[data.episodes.task_id == f.held_out].trajectory_id.tolist()}
+                      for f in folds],
+            "splits_read": list(ds.ALLOWED_SPLITS), "train_horizon": TRAIN_HORIZON,
+            "eval_horizon": "min(length, task_min_step)", "evaluator": "b4 (failure_prob.engine.episode_metrics)",
+            "normalization": "per fold: per-dimension mean / population std over every step row (full length) of the "
+                             "6 training tasks' train+seen_val episodes (build_cache norm_stats definition), applied "
+                             "as (x - mean) / max(std, 1e-6); cache norm_stats/ never read",
+            "early_stopping_holdout": "15% of the fold's training episodes, stratified by task x outcome, drawn with "
+                                      "the seed (B6)"}
+
+
 def _detector_doc(cfg: LotoConfig, detector: str, data: LotoData, folds: list[Fold], probe_overrides, f3_overrides):
     names = data.names
-    doc = {"experiment": EXPERIMENT, "detector": detector, "pool": cfg.pool, "cache": data.identity(),
-           "folds": [{"held_out": f.held_out, "train_tasks": list(f.train_tasks),
-                      "test_trajectory_ids": data.episodes[data.episodes.task_id == f.held_out].trajectory_id.tolist()}
-                     for f in folds],
-           "splits_read": list(ds.ALLOWED_SPLITS), "train_horizon": TRAIN_HORIZON,
-           "eval_horizon": "min(length, task_min_step)", "evaluator": "b4 (failure_prob.engine.episode_metrics)",
-           "normalization": "per fold: per-dimension mean / population std over every step row (full length) of the "
-                            "6 training tasks' train+seen_val episodes (build_cache norm_stats definition), applied "
-                            "as (x - mean) / max(std, 1e-6); cache norm_stats/ never read",
-           "early_stopping_holdout": "15% of the fold's training episodes, stratified by task x outcome, drawn with "
-                                     "the seed (B6)"}
+    doc = _base_doc(cfg, detector, data, folds)
     if detector == F3:
         s = {**F3_SETTINGS, **(f3_overrides or {})}
         doc.update(layer=None, layer_name="F3 static_weight_fusion " + "+".join(f"L{l}" for l in s["layers"]),
@@ -745,23 +757,32 @@ NOTE_POOLED = ("pooled OOF ROC-AUC concatenates scores from 7 differently traine
 
 
 def _sort_key(det: str):
-    return (0, int(det[1:])) if det.startswith("L") else ((1, 0) if det == AVG else (2, 0))
+    if det.startswith("L") and det[1:].isdigit():
+        return (0, int(det[1:]), "")
+    return (1, 0, "") if det == AVG else ((2, 0, "") if det == F3 else (3, 0, det))
 
 
 def aggregate(out_root: Path, reference: str = REFERENCE, bootstrap: int = 1000, ci: float = 0.95, seed: int = 0,
-              strata: str = "task_outcome", plot: bool = True, log=print) -> dict:
+              strata: str = "task_outcome", plot: bool = True, log=print, extra_dirs=()) -> dict:
     """summary.csv, per_task.csv, paired_vs_<reference>.csv, oof_rows.csv, oof_episode_scores.csv and the LOTO depth
-    curve from every detector folder under out_root. Returns the paths written."""
+    curve from every detector folder under out_root. Returns the paths written.
+
+    extra_dirs: detector folders of another LOTO output (e.g. the first-pass L00-L33/avg/F3 for the EM+L second pass),
+    read only and included in the tables; a detector folder under out_root wins over an extra one of the same name."""
     import pandas as pd
     out_root = Path(out_root)
-    dets = sorted((p.parent.name for p in out_root.glob("*/config.json")), key=_sort_key)
+    local = {p.parent.name: p.parent for p in out_root.glob("*/config.json")}
+    det_dirs = {Path(d).name: Path(d) for d in extra_dirs if (Path(d) / "config.json").exists()}
+    det_dirs.update(local)
+    dets = sorted(det_dirs, key=_sort_key)
     if not dets:
         raise FileNotFoundError(f"no detector folders under {out_root}")
     oofs, all_rows = [], []
     for det in dets:
-        ds.move_aside_stale_temp_files(out_root / det, log)
-        all_rows += load_rows(out_root / det)
-        o = load_oof(out_root / det, log)
+        if det in local:
+            ds.move_aside_stale_temp_files(out_root / det, log)
+        all_rows += load_rows(det_dirs[det])
+        o = load_oof(det_dirs[det], log)
         if o is None:
             log(f"{det}: no seed has every fold; left out of the tables")
         else:
@@ -890,7 +911,8 @@ def plot_depth_curve(summary, path: Path, ci: float = 0.95, n_boot: int = 0) -> 
         ax.set_xticks(main)
     by = summary.set_index("detector")
     for det, color, style, text in ((AVG, aqua, "-.", "all-layer average (fold z-scored L1-31 + L33)"),
-                                    (F3, yellow, "--", None)):
+                                    (F3, yellow, "--", None), (EMLF3, "#7c3aed", ":", None),
+                                    (EMLSCORE, "#db2777", (0, (5, 1, 1, 1)), None)):
         if det in by.index:
             text = text or str(by.loc[det, "layer_name"])
             v = float(by.loc[det, "roc_auc_mean"])

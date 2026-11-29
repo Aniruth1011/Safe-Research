@@ -183,3 +183,158 @@ every file and in the plot title. The CLI has no way to change the probe or F3 s
   runner but never used.
 - This is still the seen-task pool (LIBERO-10 tasks 1, 2, 4, 6, 7, 8, 9). The unseen tasks (0, 3, 5) stay locked until
   the final benchmark.
+
+## EM+L (second pass)
+
+**Status: implemented and tested on synthetic caches only (`tests/test_loto_emL.py`). Nothing has run on CARC; no
+real numbers exist yet.** Pre-registered after the first pass: early-middle layers beat L32 on some held-out tasks,
+and debiased CKA puts early-middle layers far from the late ones while the late layers are redundant. Hypothesis: one
+early-middle layer plus one late layer helps on unseen tasks. One variant, two combiners; nothing else is tuned.
+
+Code: `failure_prob/engine/loto_emL.py`; CLI `scripts/loto.py eml-inner | eml-select | eml-run | eml-candidates`
+and `aggregate --base-out`; CARC `scripts/carc/loto_emL.slurm` and `scripts/carc/submit_loto_emL.sh`.
+
+### Definition
+
+For each outer LOTO fold k (held-out seen task k, training tasks T_k = the other 6):
+
+1. **Inner selection (nested).** For each candidate layer in **EM = {1..20}** and **LATE = {27..33}** and each inner
+   held-out task j in T_k: train the locked B6 probe on the 5 tasks T_k − {j} and score j (B4). The z-score statistics
+   and the B6 early-stopping holdout come from those 5 tasks only, exactly as the outer runner does with 6. The 6
+   inner folds give one inner OOF score for each of T_k's ~300 episodes. A candidate's **inner AUC** is the pooled
+   ROC-AUC of those scores, per seed, then the mean over seeds 0–2. **em\*(k)** = argmax over EM and **late\*(k)** =
+   argmax over LATE. Candidates within **0.1 pp (0.001)** of the best are tied, and the **later layer** wins
+   (`choose_layer`). Task k is in no inner training set, statistics, holdout or inner test set.
+2. **Combiners.** Both train on T_k with the outer fold's statistics and holdout, as in the first pass, and are scored
+   on task k:
+   - **EMLF3.** F3 static-weight fusion with the first pass's F3 configuration (`loto.F3_SETTINGS`: proj_dim 64,
+     lr 3e-4, dropout 0.1, weight decay 0, the rest B6). It runs on the two layers [em\*(k), late\*(k)] instead of
+     [3, 21, 31], through `loto.run_f3`.
+   - **EMLscore.** The B6 probe is trained separately on em\*(k) and on late\*(k). Each probe's held-out step scores
+     are z-scored with the mean and population std of **that probe's step scores over every step (full length) of
+     the 6 training tasks' episodes**. That means scoring the training episodes with the trained probe; those scores
+     are saved. The combined step score is the mean of the two z-scored scores (std floor 1e-6). The episode score is
+     B4: the max over `[0, min(length, task_min_step))`.
+
+Seeds 0, 1, 2 throughout. Per (fold, seed), each row records:
+- the chosen layers (`em_layer`, `late_layer`);
+- the fold's inner selection table (`inner_selection`: every candidate's seed-mean and per-seed inner AUC);
+- the OOF episode scores and the full-length per-step scores, in the first pass's row and `.scores.npz` format.
+
+The existing `aggregate` therefore reports `EMLF3` and `EMLscore` like any other detector.
+
+**Shared pair models.** This is an exact shortcut, not an approximation. The inner model for (outer k, inner j)
+trains on the 5 tasks "seen − {k, j}", which is also the training set of (outer j, inner k). The records (same
+episodes, same order), statistics, holdout and seed are identical, so the trained model is identical. It is therefore
+trained once per unordered pair and seed, and it scores k and j in **separate** calls, just as an unshared run scores
+one task. Fold k's inner table uses only the j side. That gives 21 pair models per layer and seed instead of 42 inner
+folds: 27 × 21 × 3 = 1,701 fits instead of 3,402. `inner_fold_direct` is the unshared reference definition; it builds
+records from T_k only. The tests check that the two give identical scores, and that the reference never builds a
+record of task k.
+
+**Reuse of first-pass scores: not possible, so EMLscore retrains.** The first pass saved no per-layer models and no
+training-episode scores. EMLscore needs both: the scores to compute its statistics, and the models to produce those
+scores. So it retrains the two probes with the same settings and seeds on the same 6 tasks. Given `--base-out`
+(`LOTO_BASE_OUT`), each component records a `base_check`:
+- the first pass's `L{l}/config.json` digest vs this run's, both without seeds;
+- the fold-statistics digest;
+- if both match, the max |difference| between the retrained held-out step scores and the first pass's saved ones.
+
+The check is recorded only. In the synthetic tests the difference is exactly 0. On CARC, a different node or thread
+count could make it non-zero.
+
+### What the tests check (synthetic)
+
+- **Nested isolation.** Perturbing task k's features in a copy of the cache leaves fold k's inner AUC table (every
+  candidate, every seed) and its chosen layers identical; the folds where k is an inner task do change. Every inner
+  pair row's statistics are a direct computation over its 5 training tasks. Its holdout holds neither excluded task.
+- **No unseen access.** A full EM+L run (inner, select, both combiners, aggregate with a first-pass folder) passes
+  with `unseen_test` set to mode 000 and with `np.load`, `open` and `os.open` patched to fail on any `unseen_test`
+  or `norm_stats` path.
+- **Selection rule.** Exactly 0.1 pp below the best is a tie, and the later layer wins; 0.11 pp below is not a tie;
+  NaN is never chosen. `selection.json` follows the rule over the inner tables.
+- **EMLscore.**
+  - Perturbing the held-out task leaves the score statistics and the training-episode scores unchanged.
+  - The saved training scores cover every training episode, and no held-out one; their mean and std equal the
+    recorded statistics.
+  - Recombining the saved components reproduces the saved step scores, and the max to the horizon equals the saved
+    episode score.
+- **EMLF3.** The fusion runner gets exactly [em\*(k), late\*(k)] for each fold (the test varies them across folds),
+  the fold-z-scored records, and the fold holdout. A `layers` override is refused.
+- **Bookkeeping.**
+  - `aggregate` (summary, per_task, paired_vs_<reference>) handles `EMLF3` and `EMLscore` next to read-only
+    first-pass folders.
+  - Reruns reuse completed rows and pairs. A row that is not completed is recomputed alone.
+  - A different probe, a different selection or a hand-edited selection is refused.
+
+### Commands
+
+Local (synthetic or a local cache copy):
+
+```bash
+python scripts/loto.py eml-candidates                                  # inner 0-26 -> L1-L20, L27-L33; run 0/1
+python scripts/loto.py eml-inner  --layer 12 --cache <cache>/v1 --out <eml_out>     # one candidate, 21 pairs x seeds
+python scripts/loto.py eml-select --out <eml_out>                       # exit 4 + MISSING list if incomplete
+python scripts/loto.py eml-run --combiner EMLF3    --cache <cache>/v1 --out <eml_out>
+python scripts/loto.py eml-run --combiner EMLscore --cache <cache>/v1 --out <eml_out> --base-out <loto_out>
+python scripts/loto.py aggregate --out <eml_out> --base-out <loto_out> --expect EMLF3,EMLscore   # vs L32
+```
+
+CARC (login node, from the checkout root; this only submits):
+
+```bash
+export LOTO_PYTHON=<env>/bin/python LOTO_CACHE_DIR=<cache>/v1
+export LOTO_OUT=<results root>/loto/emL-b6-b4                     # a NEW folder
+export LOTO_BASE_OUT=<results root>/loto/mean-trainnorm-b6-b4     # the first pass, read only
+scripts/carc/submit_loto_emL.sh --dry-run                         # check the five sbatch lines
+scripts/carc/submit_loto_emL.sh [--account <account>]             # inner %4 -> select -> EMLF3 + EMLscore -> aggregate
+sacct -j <job ids> --format=JobID,Elapsed,MaxRSS,State,ExitCode
+```
+
+The stages are chained with `afterany`. A stage whose inputs are missing refuses or exits 4 with a list, so check
+`sacct` and the logs. Resubmitting reuses every finished pair and row. Use `--from select|run|aggregate` to restart
+later in the chain.
+
+### Jobs and sizing
+
+Estimates are from the first pass on CARC (4 CPUs). One layer job (7 folds × 3 seeds = 21 fits) took 6–14 min in
+10G, so a fit takes about 17–40 s; an inner fit trains on 5 tasks instead of 6. F3 over 7 folds × 3 seeds took
+28 min in 24G.
+
+| Stage | Work | Estimate | Request |
+|---|---|---|---|
+| inner (array `0-26%4`) | per layer: 21 pairs × 3 seeds = 63 B6 fits on ~250 episodes, 21 record builds | ~15–35 min, ~5 GB | `--mem=10G --time=01:30:00` |
+| select | reads 27 × 63 pair score files | < 5 min | `--mem=4G --time=00:30:00` |
+| run EMLF3 (index 0) | F3 on 2 layers, 7 folds × 3 seeds; ≤ 14 layer reads | ~30–45 min, < 12 GB | `--mem=24G --time=02:00:00` |
+| run EMLscore (index 1) | 2 × 21 B6 fits + scoring the training episodes | ~15–35 min, ~6 GB | `--mem=12G --time=01:30:00` |
+| aggregate | 36 first-pass + 2 detectors × 3 seeds × 1000 resamples | ~5–10 min | `--mem=8G --time=01:00:00` |
+
+Wall time at 4 concurrent inner tasks:
+- inner: 27 × (15–35 min) / 4 ≈ 1.7–4 h;
+- select: a few minutes;
+- both combiners, in parallel: ~0.5–0.75 h;
+- aggregate: ~10 min.
+
+That is about **2.5–5 h in total**, plus queue time. `loto_emL.slurm` refuses EMLF3 with less than 16 GB. It also
+refuses an `LOTO_OUT` equal to `LOTO_BASE_OUT`.
+
+### Outputs
+
+```
+<LOTO_OUT>/
+  inner/L{l}/config.json, rows/excl{a}-{b}_seed{S}.json + .scores.npz, inner_auc.csv
+  selection/selection.json (digest-protected), selection.csv (em*, late* per fold), inner_table.csv (every candidate)
+  EMLF3/   config.json, rows/task{T}_seed{S}.json + .scores.npz, rows.csv, fusion_runs/task{T}_seed{S}/
+  EMLscore/ config.json, rows/..., rows.csv, components/task{T}_seed{S}_L{l}.npz (training + held-out step scores,
+           score_mean, score_std)
+  summary.csv, per_task.csv, paired_vs_L32.csv, oof_rows.csv, oof_episode_scores.csv, loto_depth_curve.png
+           (aggregate with --base-out: the first-pass detectors plus EMLF3 and EMLscore)
+```
+
+### Caveats
+
+- The inner selection uses pooled inner AUC, which shares the pooled OOF caveat above: it mixes 6 inner models.
+- The candidate sets, the tie rule, B6 and F3 are fixed in advance and are not tuned.
+- The B6/F3 settings were chosen on seen_val of the same 7 tasks, as in the first pass.
+- EMLF3's layers can differ between folds, and so can EMLscore's. Its pooled OOF AUC therefore mixes 7 models with
+  possibly different layers. The task-mean AUC is the cleaner comparison against L32.
