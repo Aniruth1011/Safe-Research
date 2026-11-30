@@ -1,7 +1,7 @@
 # N3 pre-registration: final evaluation on unseen LIBERO-10 tasks
 
-**Status: DRAFT (updated 2026-11-29).** Not signed off. Finalists were chosen from the leave-one-task-out (LOTO)
-results on seen tasks (section 4) and agreed with Aniruth, before any unseen access. After sign-off this file is
+**Status: SIGNED OFF 2026-11-30** (Akash as lead; team agreed), before any unseen access. Finalists were chosen
+from the leave-one-task-out (LOTO) results on seen tasks (section 4) and agreed with Aniruth. This file is now
 frozen: changes need a dated entry under "Amendments", made before the unlock.
 
 ## 1. Question
@@ -123,10 +123,12 @@ estimates should be read with their CIs.
 ## 8. Amendments
 (none)
 
-## 9. Open items before sign-off
-1. EM+L: LOTO results committed and cited (inclusion rule fixed in section 4).
-2. N3 runner built, tested and dry-run on a held-out seen task.
-3. Team sign-off (message drafted for Akash); Akash says the team agreed; only then unlock.
+## 9. Sign-off checklist (all met 2026-11-30)
+1. EM+L: LOTO results committed and cited (section 4) — done.
+2. N3 runner built, tested and dry-run on held-out seen task 4 (train on the other 6 seen tasks): every detector
+   and seed reproduced the LOTO / EM+L task-4 scores exactly (max abs per-step and per-episode difference 0.0);
+   SAFE baselines D1, D2, D4 ran end to end — done.
+3. Team sign-off: Akash signed off as lead on 2026-11-30, team agreed — done. Unlock follows.
 (Decided 2026-11-26: comparator L32-B6, two-sided, CI of the difference. 2026-11-29: two co-primary tests at
 α = 0.025 each with 97.5% CIs; F-S dropped; finalists agreed with Aniruth; F4/F5 excluded; SAFE baselines D2–D4
 descriptive (D3 later dropped for compute time); one N3 run with our runner. Later 2026-11-29: D1 (SAFE MLP raw) moved into Holm via F-L vs D1
