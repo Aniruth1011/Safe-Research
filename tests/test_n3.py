@@ -66,7 +66,7 @@ def signed_text(status="INCLUDED", line=None):
 
 @pytest.fixture
 def signed(tmp_path, monkeypatch):
-    """A signed-off copy of the pre-registration (the real one is a DRAFT) and a clean checkout."""
+    """A synthetic signed-off pre-registration and a clean checkout (keeps tests independent of the real file)."""
     p = tmp_path / "prereg_signed.md"
     p.write_text(signed_text("INCLUDED"))
     monkeypatch.setattr(N, "PREREG_PATH", p)
@@ -196,14 +196,27 @@ def test_unseen_mode_refuses_without_the_flag_or_the_confirmation_before_opening
     assert not [s for s in seen if str(cache) in s or str(out) in s] and not out.exists()
 
 
-def test_the_real_pre_registration_is_a_draft_so_unseen_is_refused_even_when_confirmed(cache, tmp_path):
-    sha = N.prereg_sha256()
-    assert N.PREREG_PATH.name == "n3_preregistration.md" and N.PREREG_PATH.exists()
+def test_a_draft_pre_registration_refuses_unseen_even_when_confirmed(cache, tmp_path, monkeypatch):
+    p = tmp_path / "prereg_draft.md"
+    p.write_text(signed_text("INCLUDED").replace("**Status: SIGNED OFF.**", "**Status: DRAFT.** Not signed off."))
+    monkeypatch.setattr(N, "PREREG_PATH", p)
+    sha = N.prereg_sha256(p)
     with pytest.raises(N.GuardError, match="DRAFT"):
         N.check_unseen_unlock(True, sha)
     with pytest.raises(N.GuardError, match="DRAFT"):
         N.run_group(ncfg(cache, test="unseen"), "layers", tmp_path / "out", confirm=sha, log=quiet)
     assert not (tmp_path / "out").exists()
+
+
+def test_the_real_pre_registration_is_signed_and_passes_the_guard_with_its_full_sha256():
+    # signed off 2026-11-30; N3_CONFIRM = this file's sha256, recorded at sign-off
+    sha = N.prereg_sha256()
+    assert N.PREREG_PATH.name == "n3_preregistration.md" and N.PREREG_PATH.exists()
+    assert N.check_unseen_unlock(True, sha, eml=True) == sha
+    with pytest.raises(N.GuardError, match="--no-eml"):
+        N.check_unseen_unlock(True, sha, eml=False)
+    with pytest.raises(N.GuardError, match="does not match"):
+        N.check_unseen_unlock(True, sha[:-1] + ("0" if sha[-1] != "0" else "1"), eml=True)
 
 
 def test_confirmation_must_be_the_full_sha256_in_any_case(tmp_path):
@@ -822,9 +835,6 @@ def test_slurm_unseen_jobs_refuse_without_the_unlock(cache, tmp_path):
     r = _slurm(tmp_path, cache, N3_TEST="unseen", N3_GROUP="layers", N3_ALLOW_UNSEEN="1",
                N3_CONFIRM="0123456789abcdef")
     assert r.returncode == 5 and "REFUSED" in r.stdout and "N3_CONFIRM does not match" in r.stdout
-    r = _slurm(tmp_path, cache, N3_TEST="unseen", N3_GROUP="layers", N3_ALLOW_UNSEEN="1",
-               N3_CONFIRM=N.prereg_sha256())
-    assert r.returncode == 5 and "DRAFT" in r.stdout
     r = _slurm(tmp_path, cache, N3_TEST="unseen", N3_MODE="aggregate", N3_ALLOW_UNSEEN="1",
                N3_CONFIRM="0123456789abcdef")
     assert r.returncode == 5
