@@ -12,12 +12,14 @@ on a test set.
 Detectors (pre-registration section 3; ids used in every output):
     A1 L32-B6 (comparator), F-L L31-B6, F-M L12-B6, F-A avg-B6, F-3 F3 (L3+L21+L31),
     EMLF3 / EMLscore (F-EM: em* in 1-20 and late* in 27-33 chosen by an inner LOTO over the training tasks),
-    D1 SAFE MLP raw, D2 SAFE MLP normalized, D3 SAFE LSTM, D4 SAFE cosine k-NN (failure_prob/engine/safe_adapter.py).
+    D1 SAFE MLP raw, D2 SAFE MLP normalized, D4 SAFE cosine k-NN (failure_prob/engine/safe_adapter.py).
+    D3 (SAFE LSTM) was dropped from the pre-registration before sign-off (compute time): it is not an N3 detector and
+    every N3 run mode refuses it (the adapter keeps the LSTM for scripts/n3.py safe-check only).
 Every detector: z-score statistics from the training episodes only (loto.fold_stats, never the cache's norm_stats), B4
 scoring (max step score over [0, min(length, task_min_step))), seeds 0, 1, 2.
 
 Jobs ("groups", one Slurm array task each; scripts/carc/n3.slurm):
-    safe_lstm [D3] | eml [EMLF3, EMLscore] | safe [D1, D2, D4] | layers [A1, F-L, F-M] | avg [F-A] | F3 [F-3]
+    eml [EMLF3, EMLscore] | safe [D1, D2, D4] | layers [A1, F-L, F-M] | avg [F-A] | F3 [F-3]
 then `aggregate` (statistics), which reads only the per-detector score files, never the cache.
 
 Unseen guard: unseen mode refuses before any file is opened unless allow_unseen is given; then it refuses unless
@@ -70,15 +72,16 @@ ROLES = {"A1": "comparator for all tests (L32-B6)", "F-L": "finalist, co-primary
          "EMLF3": "F-EM via F3 on [em*, late*], secondary (task-mean)",
          "EMLscore": "F-EM via mean of train-z-scored B6 scores of em*, late*, secondary (task-mean)",
          "D1": "SAFE MLP raw (C1 winner), descriptive + Holm contrasts vs F-L and A1",
-         "D2": "SAFE MLP normalized (C1-norm winner), descriptive", "D3": "SAFE LSTM (C2 winner), descriptive",
+         "D2": "SAFE MLP normalized (C1-norm winner), descriptive",
          "D4": "SAFE cosine k-NN (C3 winner), descriptive"}
 BASE_DETECTORS = ("A1", "F-L", "F-M", "F-A", "F-3")
 EML_DETECTORS = (L.EMLF3, L.EMLSCORE)
-SAFE_DETECTORS = ("D1", "D2", "D3", "D4")
-GROUPS = {"safe_lstm": ("D3",), "eml": EML_DETECTORS, "safe": ("D1", "D2", "D4"), "layers": ("A1", "F-L", "F-M"),
+SAFE_DETECTORS = ("D1", "D2", "D4")
+DROPPED = {"D3": "SAFE LSTM (C2)", "safe_lstm": "the SAFE LSTM job (D3)"}   # dropped before sign-off (compute time)
+GROUPS = {"eml": EML_DETECTORS, "safe": ("D1", "D2", "D4"), "layers": ("A1", "F-L", "F-M"),
           "avg": ("F-A",), "F3": ("F-3",)}
 GROUP_ORDER = tuple(GROUPS)            # Slurm array index -> group (longest jobs first)
-GROUP_THREADS = {"safe_lstm": 8, "eml": 4, "safe": 8, "layers": 4, "avg": 4, "F3": 4}  # B6 groups = LOTO's 4
+GROUP_THREADS = {"eml": 4, "safe": 8, "layers": 4, "avg": 4, "F3": 4}  # B6 groups = LOTO's 4
 
 # ----------------------------------------------------------------------------------------------- statistics
 STRATA = "task_outcome"
@@ -826,6 +829,9 @@ def _pseudo_records(test_eps):
 
 
 def run_safe(out, cfg, data, prov, log, dets):
+    check_not_dropped(dets)
+    if not set(dets) <= set(SAFE_DETECTORS):
+        raise ValueError(f"not N3 SAFE detectors: {sorted(set(dets) - set(SAFE_DETECTORS))}")
     digest = prov["config_digest"]
     layer = cfg.l32
     for det in dets:
@@ -867,8 +873,15 @@ def run_safe(out, cfg, data, prov, log, dets):
         del train_r, test_r
 
 
-RUNNERS = {"layers": run_layers, "avg": run_avg, "F3": run_f3_group, "eml": run_eml, "safe": run_safe,
-           "safe_lstm": run_safe}
+RUNNERS = {"layers": run_layers, "avg": run_avg, "F3": run_f3_group, "eml": run_eml, "safe": run_safe}
+
+
+def check_not_dropped(names) -> None:
+    """Refuse D3 / safe_lstm (dropped from the pre-registration before sign-off for compute time)."""
+    bad = [n for n in names if n in DROPPED]
+    if bad:
+        raise GuardError(f"{', '.join(DROPPED[n] for n in bad)} was dropped from the N3 pre-registration before "
+                         "sign-off (compute time); it is not part of any N3 run")
 
 
 def group_for_index(index: int, cfg: N3Config | None = None) -> str:
@@ -885,6 +898,7 @@ def group_done_path(out: Path, group: str) -> Path:
 def run_group(cfg: N3Config, group: str, out: Path, loader: Path = ds.DEFAULT_LOADER, reason: str = "",
               submission: str = "", confirm: str | None = None, log=print, on_progress=None) -> dict:
     """One scoring job. Unseen mode: the guard runs first, before any file (cache or output) is opened."""
+    check_not_dropped([group])
     if cfg.test == "unseen":
         check_unseen_unlock(cfg.allow_unseen, confirm, eml=cfg.eml)
     if group not in GROUPS or group not in cfg.groups:

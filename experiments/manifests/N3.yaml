@@ -16,8 +16,9 @@ experiment:
     EMLscore: mean of train-z-scored B6 step scores of em*, late* (on unless the pre-reg says `EM+L status: DROPPED`)
     D1: SAFE IndepModel raw L32, C1 winner (lr 3e-4, lambda 1.0, batch 64, 1000 epochs, final epoch)
     D2: SAFE IndepModel training-z-scored L32, C1-norm winner (lr 1e-4, lambda 1e-2, otherwise as D1)
-    D3: SAFE LstmModel raw L32, C2 winner (lr 3e-4, lambda 1.0, batch 64, 1000 epochs)
     D4: SAFE EmbedModel cosine k-NN raw L32, C3 winner (topk 10, cumsum, all training episodes)
+  dropped: D3 SAFE LstmModel (C2) dropped from the pre-registration before sign-off (compute time, ~20 h); refused by every N3 run mode; the adapter keeps the LSTM only for safe-check vs C2
+  groups: eml, safe (D1, D2, D4), layers, avg, F3 -> aggregate (afterany); first 4 at once, F3 after avg
   statistics:
     co_primary: [F-L vs A1 pooled ROC-AUC, F-M vs A1 task-mean ROC-AUC]; two-sided alpha 0.025 each, 97.5% CIs
     secondary_holm: pooled F-M/F-A/F-3 vs A1, F-L vs F-3, F-L vs D1, A1 vs D1; task-mean EMLF3/EMLscore vs A1; alpha 0.05, 95% CIs

@@ -2,7 +2,7 @@
 """N3: the locked final evaluation on the unseen tasks (docs/n3.md; spec docs/n3_preregistration.md).
 
     # dry-run: a held-out SEEN task stands in for unseen_test (unseen_test is never read)
-    python scripts/n3.py run --test dry-run --heldout-task 4 --group layers|avg|F3|eml|safe|safe_lstm \
+    python scripts/n3.py run --test dry-run --heldout-task 4 --group eml|safe|layers|avg|F3 \
         --cache <cache>/v1 --out <dry-run folder>
     python scripts/n3.py aggregate --test dry-run --heldout-task 4 --out <dry-run folder> \
         [--compare-loto <LOTO folder> [<EM+L folder>]]
@@ -32,6 +32,7 @@ from pathlib import Path
 
 T_START = time.time()
 EXIT_GUARD, EXIT_INCOMPLETE, EXIT_STALLED = 5, 4, 75
+DROPPED_GROUPS = ("safe_lstm",)   # = failure_prob.engine.n3.DROPPED (kept here so the refusal needs no engine import)
 
 
 def log(msg: str) -> None:
@@ -66,7 +67,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="one scoring job (detector group)")
     g = r.add_mutually_exclusive_group(required=True)
-    g.add_argument("--group", help="safe_lstm, eml, safe, layers, avg or F3")
+    g.add_argument("--group", help="eml, safe, layers, avg or F3")
     g.add_argument("--array-index", type=int, help="index into `n3.py groups`")
     _common(r)
     r.add_argument("--cache", default=os.environ.get("N3_CACHE_DIR"), help="cache version folder ($N3_CACHE_DIR)")
@@ -80,11 +81,16 @@ def main(argv=None) -> int:
     sc = sub.add_parser("safe-check", help="SAFE adapter vs the committed C1/C3 seen_val scores (train split only)")
     sc.add_argument("--cache", default=os.environ.get("N3_CACHE_DIR"))
     sc.add_argument("--out", default=os.environ.get("N3_OUT"))
-    sc.add_argument("--detectors", default="D1,D4", help="D1, D3 and/or D4 (default D1,D4)")
+    sc.add_argument("--detectors", default="D1,D4",
+                    help="D1, D4 (default) and/or D3 (the LSTM: checked against C2 only; not an N3 detector)")
     sc.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     sc.add_argument("--threads", type=int, default=8, help="torch threads (C1-C3 ran on 8 CPUs)")
     args = ap.parse_args(argv)
 
+    if args.cmd == "run" and args.group in DROPPED_GROUPS:     # before anything else, in every mode
+        log(f"REFUSED: group {args.group} (D3, SAFE LSTM) was dropped from the N3 pre-registration before sign-off "
+            "(compute time); it is not part of any N3 run")
+        return EXIT_GUARD
     if args.cmd in ("run", "aggregate") and args.test == "unseen":
         # The guard comes first: no import of the engine, no file opened, before the unlock is confirmed.
         if not args.allow_unseen:

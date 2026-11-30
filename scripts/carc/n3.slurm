@@ -7,7 +7,7 @@
 #SBATCH --time=02:00:00
 #SBATCH --output=logs/n3-%j.out
 # CPU only. N3, the locked final evaluation (docs/n3.md, spec docs/n3_preregistration.md). One job per detector group
-# (N3_GROUP: safe_lstm, eml, safe, layers, avg, F3), then one aggregate job (N3_MODE=aggregate) that reads only the
+# (N3_GROUP: eml, safe, layers, avg, F3; D3 / safe_lstm was dropped before sign-off), then one aggregate job (N3_MODE=aggregate) that reads only the
 # per-detector score files, never the cache. Submit with scripts/carc/submit_n3.sh: it sizes every group, keeps at
 # most 4 running at once and chains the aggregate job (afterany).
 #
@@ -68,7 +68,7 @@ PY="${N3_PYTHON:-}"
 [ -n "${N3_OUT:-}" ] || die "set N3_OUT to the N3 output folder"
 MODE="${N3_MODE:-run}"
 NEED_IMPORTS="import torch, numpy, pandas, sklearn, scipy, omegaconf"
-case "${N3_GROUP:-}" in safe|safe_lstm) NEED_IMPORTS="$NEED_IMPORTS, hydra, wandb" ;; esac
+case "${N3_GROUP:-}" in safe) NEED_IMPORTS="$NEED_IMPORTS, hydra, wandb" ;; esac
 if [ "$MODE" = safe-check ]; then NEED_IMPORTS="$NEED_IMPORTS, hydra, wandb"; fi
 LIMIT=(); command -v timeout >/dev/null && LIMIT=(timeout -k 10 "${SWEEP_LOAD_TIMEOUT:-180}")
 ${LIMIT[@]+"${LIMIT[@]}"} "$PY" -I -B -c "$NEED_IMPORTS" \
@@ -102,10 +102,11 @@ else
   elif [ "$MODE" = run ]; then
     [ -n "${N3_CACHE_DIR:-}" ] || die "set N3_CACHE_DIR to the cache version folder"
     GROUP="${N3_GROUP:-}"
-    [ -n "$GROUP" ] || die "set N3_GROUP (safe_lstm, eml, safe, layers, avg or F3)"
+    [ -n "$GROUP" ] || die "set N3_GROUP (eml, safe, layers, avg or F3)"
+    [ "$GROUP" != safe_lstm ] || die "N3_GROUP=safe_lstm (D3, SAFE LSTM) was dropped from the N3 pre-registration (compute time)"
     MEM_MB="${SLURM_MEM_PER_NODE:-0}"
     case "$GROUP" in
-      safe|safe_lstm) NEED=24000 ;; avg|F3) NEED=14000 ;; eml|layers) NEED=10000 ;;
+      safe) NEED=24000 ;; avg|F3) NEED=14000 ;; eml|layers) NEED=10000 ;;
       *) die "unknown N3_GROUP '$GROUP'" ;;
     esac
     if [ "$MEM_MB" -gt 0 ] && [ "$MEM_MB" -lt "$NEED" ]; then

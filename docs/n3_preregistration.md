@@ -37,7 +37,6 @@ detector on the 350 seen episodes. Fixed settings, no tuning on unseen data. See
 | F-EM | EM+L: nested early-middle (1–20) + late (27–33) pair, via F3 (EMLF3) and via score combo (EMLscore) | layers chosen by inner LOTO on the 350 seen episodes, then frozen | included if its LOTO run completes + is committed (section 4); secondary, task-mean |
 | D1 | SAFE MLP raw (C1, SAFE IndepModel) on L32 | C1 winner: lr 3e-4, λ 1.0, batch 64, 1000 epochs, final epoch | baseline; in two secondary tests (section 6) |
 | D2 | SAFE MLP normalized on L32 | C1-norm winner: lr 1e-4, λ 1e-2, otherwise as D1 | descriptive, no tests |
-| D3 | SAFE LSTM (C2, SAFE LstmModel) on L32 | C2 winner: lr 3e-4, λ 1.0, batch 64, 1000 epochs, final epoch | descriptive, no tests |
 | D4 | SAFE cosine k-NN (C3, SAFE EmbedModel) on L32 | C3 winner: cosine, top-k 10, cumsum, all training episodes (deterministic; seeds identical) | descriptive, no tests |
 
 B6 = framework `single_layer_mlp`, hidden 64, dropout 0.1, lr 3e-4, batch 8, ≤150 epochs, early stopping on
@@ -45,7 +44,9 @@ loss (patience 10) on a 15% holdout of the 350 training episodes, stratified by 
 the seed. Never on unseen data. The SAFE baselines run a fixed 1000 epochs and use the final epoch (no checkpoint
 selection, so B2 is not needed).
 
-**Excluded:** F4 (gated) and F5 (residual) fusion — not in the agreed finalist list (2026-11-29). Aniruth's
+**Excluded:** D3 SAFE LSTM (C2) — dropped before sign-off for compute time (~20 h), descriptive only (it was never
+part of any test); its seen_val result stays in `experiments/manifests/C2_safe_lstm.yaml`. F4 (gated) and F5
+(residual) fusion — not in the agreed finalist list (2026-11-29). Aniruth's
 evaluation suite (branch `row36-37-evaluation`: raw features, SAFE training settings, train-only, seen_val grid
 selection) is a separate protocol. Any of its numbers reported elsewhere are labelled as that protocol and are
 never presented as superseding or comparable to the results here.
@@ -63,8 +64,8 @@ never presented as superseding or comparable to the results here.
   before sign-off. If the run does not complete or is not committed by sign-off, both are dropped.
 - Machine-readable status, set at sign-off and read by the N3 runner (INCLUDED or DROPPED):
   `EM+L status: INCLUDED`
-- Finalist list agreed with Aniruth 2026-11-29: L31, L12, avg, F3 (+ EM+L per the rule above); SAFE MLP/LSTM/k-NN
-  baselines (SAFE MLP raw also in two secondary tests).
+- Finalist list agreed with Aniruth 2026-11-29: L31, L12, avg, F3 (+ EM+L per the rule above); SAFE MLP/k-NN
+  baselines (SAFE MLP raw also in two secondary tests; SAFE LSTM dropped for compute time).
 
 ## 5. Primary comparisons (two co-primary tests)
 Both against A1 (L32-B6): same probe, same training data, same seeds, so each isolates the layer choice.
@@ -92,11 +93,11 @@ estimates should be read with their CIs.
   - on task-mean unseen ROC-AUC: EMLF3 vs A1 and EMLscore vs A1 (F-EM, see section 4), because EM+L may use
     different layers per LOTO fold, which makes its pooled LOTO AUC a mix of differently-built models.
   Everything else is descriptive.
-- Per-task ROC-AUC for every detector in section 3 (comparator, finalists, D1–D4) on each of tasks 0, 3, 5, with
+- Per-task ROC-AUC for every detector in section 3 (comparator, finalists, D1, D2, D4) on each of tasks 0, 3, 5, with
   95% CIs from a bootstrap over that task's episodes stratified by outcome (10,000 resamples, seed-averaged as
   above). Descriptive only, no tests.
-- D1–D4 get the same metrics and CIs as everything else; D2–D4 are not part of any test, D1 only in the two
-  secondary tests above.
+- D1, D2 and D4 get the same metrics and CIs as everything else; D2 and D4 are not part of any test, D1 only in
+  the two secondary tests above.
 - Not comparable with SAFE's published Table 1 (single split, not SAFE's 3-split protocol). The 3-split
   comparison is W6, after N3, labelled post-hoc.
 
@@ -121,6 +122,6 @@ estimates should be read with their CIs.
 3. Team sign-off (message drafted for Akash); Akash says the team agreed; only then unlock.
 (Decided 2026-11-26: comparator L32-B6, two-sided, CI of the difference. 2026-11-29: two co-primary tests at
 α = 0.025 each with 97.5% CIs; F-S dropped; finalists agreed with Aniruth; F4/F5 excluded; SAFE baselines D2–D4
-descriptive; one N3 run with our runner. Later 2026-11-29: D1 (SAFE MLP raw) moved into Holm via F-L vs D1
+descriptive (D3 later dropped for compute time); one N3 run with our runner. Later 2026-11-29: D1 (SAFE MLP raw) moved into Holm via F-L vs D1
 and A1 vs D1;
 EM+L included regardless of LOTO results if completed and committed before sign-off.)

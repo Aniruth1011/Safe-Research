@@ -9,7 +9,8 @@
 #       scripts/carc/submit_n3.sh --test unseen [--no-eml] [--dry-run]
 #   scripts/carc/submit_n3.sh --safe-check [--dry-run]        # SAFE adapter vs C1/C3 (train split -> seen_val)
 #
-# --groups        subset to (re)submit, default all: safe_lstm,eml,safe,layers,avg,F3. A resubmit after a crash uses
+# --groups        subset to (re)submit, default all: eml,safe,layers,avg,F3 (D3 / safe_lstm was dropped from the
+#                 pre-registration before sign-off for compute time and is refused). A resubmit after a crash uses
 #                 the same commit and configuration (the jobs refuse anything else); completed seeds are reused.
 # --reason        why this submission (required by the jobs for an unseen resubmit; logged in attempts.jsonl)
 # --exclude       nodes to avoid (default: $EXCLUDE_NODES)
@@ -17,23 +18,23 @@
 #                 require it iff the pre-registration says `EM+L status: DROPPED` and refuse it if INCLUDED
 # --no-aggregate  do not chain the aggregate job
 # --dry-run       print the sbatch commands without submitting
-# Sizing per group (cpus / memory / time; override with <GROUP>_MEM / <GROUP>_TIME, e.g. SAFE_LSTM_TIME):
-#   safe_lstm 8 / 32G / 40:00:00   D3: 3 seeds x 1000 epochs of SAFE's LSTM on 350 episodes (C2: ~19 s/epoch on
-#                                  4 CPUs with 210 episodes -> ~6-8 h per seed here)
-#   eml       4 / 16G / 12:00:00   inner LOTO: 27 candidate layers x 7 inner folds x 3 seeds (~ 27 LOTO layer jobs,
-#                                  6-14 min each) + EMLF3 + EMLscore
+# Sizing per group (cpus / memory / time; override with <GROUP>_MEM / <GROUP>_TIME, e.g. EML_TIME):
+#   eml       4 / 16G / 12:00:00   inner LOTO: 27 candidate layers x 7 inner folds x 3 seeds = 567 B6 fits; EM+L LOTO
+#                                  inner jobs measured ~15-31 s per fit on CARC -> ~2.5-5 h (fits here train on 300
+#                                  episodes, not 250: allow ~3-6 h) + 27 layer reads + EMLF3 / EMLscore (~20-30 min)
 #   safe      8 / 32G / 12:00:00   D1, D2 (C1: ~18 min per seed on 210 episodes / 8 CPUs -> ~30 min here), D4 k-NN
-#   layers    4 / 16G / 02:00:00   A1, F-L, F-M (LOTO layer job: 6-14 min for 21 fits, 10G)
-#   avg       4 / 24G / 02:00:00   F-A (LOTO avg: 22 min, 32G for 7 folds; one fold here)
-#   F3        4 / 24G / 02:00:00   F-3 (LOTO F3: 28 min, 24G for 7 folds)
-#   aggregate 4 / 16G / 04:00:00   10,000 paired bootstrap resamples over 11 detectors x 3 seeds
-# Concurrency: the first 4 groups start at once; each later one starts after the previous one ends (afterany), so at
+#                                  (3 scoring passes); ~4-5 h
+#   layers    4 / 16G / 02:00:00   A1, F-L, F-M: 9 B6 fits on 350 episodes + 3 layer reads; ~10-20 min
+#   avg       4 / 24G / 02:00:00   F-A: 32 layer reads + 3 fits, one fold (LOTO avg: 22 min, 32G for 7 folds); ~15-25 min
+#   F3        4 / 24G / 02:00:00   F-3: 3 fusion runs (LOTO F3: 28 min, 24G for 21); ~10-15 min
+#   aggregate 4 / 16G / 04:00:00   10,000 paired bootstrap resamples over 10 detectors x 3 seeds; ~15 min
+# Concurrency: eml, safe, layers, avg start at once; F3 starts after avg ends (afterany); so at
 # most 4 run together.
 set -euo pipefail
 die() { echo "submit_n3.sh: $*" >&2; exit 1; }
 [ -z "${SLURM_JOB_ID:-}" ] || die "run this on a login node, not inside a job"
 
-TEST="" HELD="" GROUPS_="safe_lstm,eml,safe,layers,avg,F3" EXCLUDE="${EXCLUDE_NODES:-}" AGG=1 DRY=0 COMPARE=""
+TEST="" HELD="" GROUPS_="eml,safe,layers,avg,F3" EXCLUDE="${EXCLUDE_NODES:-}" AGG=1 DRY=0 COMPARE=""
 REASON="${N3_REASON:-}" SAFECHECK=0 NOEML=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     --no-eml) NOEML=1; shift ;;
     --safe-check) SAFECHECK=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -89,7 +90,6 @@ export N3_SUBMISSION="$SUBMISSION" N3_REASON="$REASON"
 
 res() {   # cpus mem time for a group
   case $1 in
-    safe_lstm) echo "8 ${SAFE_LSTM_MEM:-32G} ${SAFE_LSTM_TIME:-40:00:00}" ;;
     eml)       echo "4 ${EML_MEM:-16G} ${EML_TIME:-12:00:00}" ;;
     safe)      echo "8 ${SAFE_MEM:-32G} ${SAFE_TIME:-12:00:00}" ;;
     layers)    echo "4 ${LAYERS_MEM:-16G} ${LAYERS_TIME:-02:00:00}" ;;
@@ -104,7 +104,8 @@ if [ "$NOEML" = 1 ]; then
 fi
 CMDS=() NAMES=()
 for g in ${GROUPS_//,/ }; do
-  r=$(res "$g") || die "unknown group $g (safe_lstm, eml, safe, layers, avg, F3)"
+  [ "$g" != safe_lstm ] || die "group safe_lstm (D3, SAFE LSTM) was dropped from the N3 pre-registration (compute time)"
+  r=$(res "$g") || die "unknown group $g (eml, safe, layers, avg, F3)"
   read -r cpus mem tim <<< "$r"
   CMDS+=("sbatch --parsable${COMMON:+ $COMMON} --export=ALL,$TEXP,N3_MODE=run,N3_GROUP=$g --job-name=n3-$g --cpus-per-task=$cpus --mem=$mem --time=$tim")
   NAMES+=("$g")

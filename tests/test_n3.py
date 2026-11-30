@@ -31,9 +31,9 @@ SLURM_DIR = REPO / "scripts" / "carc"
 FAST = {"epochs": 8}
 F3_TINY = {"epochs": 3, "early_stopping_patience": 2}
 KW = dict(probe_overrides=FAST, f3_overrides={"layers": [1, 2, 4], **F3_TINY},
-          safe_overrides={"D1": {"n_epochs": 30}, "D2": {"n_epochs": 30}, "D3": {"n_epochs": 4}},
+          safe_overrides={"D1": {"n_epochs": 30}, "D2": {"n_epochs": 30}},
           layer_overrides={"A1": 3, "F-L": 2, "F-M": 1}, safe_layer=3, em_layers=(1, 2), late_layers=(3, 4))
-UNSEEN_FILES = {"layers": {1, 2, 3}, "avg": {1, 2, 4}, "F3": {1, 2, 4}, "safe": {3}, "safe_lstm": {3}}
+UNSEEN_FILES = {"layers": {1, 2, 3}, "avg": {1, 2, 4}, "F3": {1, 2, 4}, "safe": {3}}
 quiet = lambda m: None  # noqa: E731
 needs_user = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
                                 reason="permission locks do not apply to root")
@@ -273,6 +273,29 @@ def test_dry_run_keeps_no_eml_optional(cache):
         assert ("eml" in cfg.groups) == eml
 
 
+@pytest.mark.parametrize("mode", ["dry-run", "unseen"])
+def test_d3_safe_lstm_is_dropped_and_refused_in_every_run_mode(cache, tmp_path, monkeypatch, signed, mode):
+    """D3 (SAFE LSTM) was dropped from the pre-registration: no N3 detector set or group contains it, and asking for
+    it is refused before any cache or output file is opened."""
+    cfg = ncfg(cache, test=mode)
+    assert "D3" not in cfg.detectors and "safe_lstm" not in cfg.groups and "safe_lstm" not in N.GROUPS
+    assert N.SAFE_DETECTORS == ("D1", "D2", "D4") and not [s for s in N._secondary(cfg) if "D3" in s]
+    out = tmp_path / "out"
+    seen = _tracking(monkeypatch, cache)
+    with pytest.raises(N.GuardError, match="dropped"):
+        N.run_group(cfg, "safe_lstm", out, confirm=signed, log=quiet)
+    with pytest.raises(N.GuardError, match="dropped"):
+        N.run_safe(out, cfg, None, {}, quiet, ["D1", "D3"])
+    argv = ["run", "--test", mode, "--group", "safe_lstm", "--cache", str(cache), "--out", str(out)]
+    argv += ["--heldout-task", "4"] if mode == "dry-run" else ["--allow-unseen"]
+    monkeypatch.setenv("N3_CONFIRM", signed)
+    assert _cli()(argv) == 5
+    assert not [x for x in seen if str(cache) in x or str(out) in x] and not out.exists()
+    monkeypatch.undo()
+    r = _slurm(tmp_path, cache, N3_TEST="dry-run", N3_HELDOUT_TASK="4", N3_GROUP="safe_lstm")
+    assert r.returncode != 0 and "dropped" in r.stdout + r.stderr and not out.exists()
+
+
 def test_config_refuses_mixed_modes():
     with pytest.raises(ValueError, match="heldout-task"):
         N.N3Config(cache_dir="c", test="dry-run")
@@ -338,7 +361,7 @@ def test_unseen_run_trains_on_all_seen_episodes_and_tests_on_the_unseen_tasks(ca
             for h in row["holdout_trajectory_ids"]:
                 assert h not in unseen_ids
     t = pd.read_csv(out / "stats" / "per_task.csv")
-    assert len(t) == 11 * 3 and t.roc_auc_ci95_low.notna().all() and t.roc_auc_ci95_high.notna().all()
+    assert len(t) == 10 * 3 and t.roc_auc_ci95_low.notna().all() and t.roc_auc_ci95_high.notna().all()
     assert set(t.task_id) == {0, 3, 5}
 
 
@@ -435,12 +458,13 @@ def test_dry_run_outputs_scores_and_provenance(cache, dry_root):
                 assert hz[i] == min(eps.at[t, "length"], eps.at[t, "task_min_step"])
                 assert float(flat[off[i]:off[i] + hz[i]].max()) == ep_s[i]
     e = pd.read_csv(dry_root / "stats" / "episode_scores.csv")
-    assert len(e) == 11 * 2 * 10 and set(e.detector) == set(cfg.detectors)
+    assert len(e) == 10 * 2 * 10 and set(e.detector) == set(cfg.detectors)
     assert (e.config_digest == want["config_digest"]).all() and not e.allow_unseen.any()
     s = pd.read_csv(dry_root / "stats" / "summary.csv")
     assert list(s.detector) == list(cfg.detectors) and s.temporary.all()
     done = json.loads((dry_root / N.COMPLETE).read_text())
-    assert "stats/primary.csv" in done["files"] and "detectors/D3/seed1.scores.npz" in done["files"]
+    assert "stats/primary.csv" in done["files"] and "detectors/D4/seed1.scores.npz" in done["files"]
+    assert not any("D3" in f for f in done["files"]) and not N.det_dir(dry_root, "D3").exists()
     for rel, sha in done["files"].items():
         assert N._sha_file(dry_root / rel) == sha
     assert not (dry_root / N.RUNNING).exists()
@@ -506,7 +530,7 @@ def test_primary_and_secondary_tables(dry_root, cache):
         col = f"{r.metric}_mean"
         assert r.delta == pytest.approx(summ.loc[r.detector, col] - summ.loc[r.reference, col])
     t = pd.read_csv(dry_root / "stats" / "per_task.csv")
-    assert set(t.detector) == set(cfg.detectors) and len(t) == 11       # one test task in the dry-run
+    assert set(t.detector) == set(cfg.detectors) and len(t) == 10       # one test task in the dry-run
     assert t.roc_auc_ci95_low.notna().all()
     no_eml = N.N3Config(cache_dir="c", test="dry-run", heldout_task=4, eml=False)
     assert len(N._secondary(no_eml)) == 6 and L.EMLF3 not in no_eml.detectors
@@ -596,9 +620,9 @@ def test_safe_baselines_train_and_score_on_the_same_in_memory_test_features(cach
     monkeypatch.setattr(SA, "fit", fit)
     out = tmp_path / "out"
     N.run_group(cfg, "safe", out, confirm=signed, log=quiet)
-    N.run_group(cfg, "safe_lstm", out, confirm=signed, log=quiet)
-    assert [l for l, _ in raws] == [3, 3]                                # one unseen read per job, L32 analogue
-    (_, r1), (_, r2) = raws
+    assert [l for l, _ in raws] == [3]                                   # one unseen read for the job, L32 analogue
+    (_, r1), = raws
+    assert set(seen_tests) == {"D1", "D2", "D4"}
     stats = json.loads(N.seed_row_path(out, "D2", 0).read_text())["train_stats_digest"]
     data = L.LotoData(cache, log=quiet)
     arr = data.read_layer(3)
@@ -606,7 +630,6 @@ def test_safe_baselines_train_and_score_on_the_same_in_memory_test_features(cach
     assert L.stats_digest([(mean, std, n)]) == stats                    # D2: z-scored with the 70 training episodes
     for det in ("D1", "D4"):
         assert all(np.array_equal(a, b) for a, b in zip(seen_tests[det], r1))
-    assert all(np.array_equal(a, b) for a, b in zip(seen_tests["D3"], r2))
     assert all(np.allclose(a, L.zscore(b, mean, std)) for a, b in zip(seen_tests["D2"], r1))
     for det in N.SAFE_DETECTORS:
         row = json.loads(N.seed_row_path(out, det, 0).read_text())
@@ -825,7 +848,7 @@ def test_slurm_dry_run_end_to_end_with_the_locked_settings(cache34, tmp_path):
     out = tmp_path / "out"
     assert (out / N.COMPLETE).exists()
     s = pd.read_csv(out / "stats" / "summary.csv")
-    assert len(s) == 11 and not s.temporary.any()                           # the locked settings, not TEMPORARY
+    assert len(s) == 10 and not s.temporary.any()                           # the locked settings, not TEMPORARY
     conf = json.loads((N.det_dir(out, "A1") / "config.json").read_text())
     assert conf["layer"] == 32 and conf["settings"]["probe_settings"] == L.B6_SETTINGS
     assert json.loads((N.det_dir(out, "F-3") / "config.json").read_text())["layers"] == [3, 21, 31]
@@ -853,14 +876,19 @@ def test_submit_script_sizes_groups_keeps_four_running_and_chains_the_aggregate(
                         "--exclude", "nA,nB"], env=env, capture_output=True, text=True, cwd=tmp_path)
     assert r.returncode == 0, r.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
-    assert len(calls) == 7
+    assert len(calls) == 6 and list(N.GROUP_ORDER) == ["eml", "safe", "layers", "avg", "F3"]
     for g, c in zip(N.GROUP_ORDER, calls):
         assert f"N3_GROUP={g}" in c and "N3_TEST=dry-run,N3_HELDOUT_TASK=4" in c and "--exclude=nA,nB" in c
         assert "--account" not in c and c.endswith("scripts/carc/n3.slurm")
     assert all("--dependency" not in c for c in calls[:4])                 # at most 4 at once ...
-    assert "--dependency=afterany:7004" in calls[4] and "--dependency=afterany:7005" in calls[5]   # ... then chained
-    assert "--mem=32G" in calls[0] and "--time=40:00:00" in calls[0] and "--cpus-per-task=8" in calls[0]
-    assert "N3_MODE=aggregate" in calls[6] and "--dependency=afterany:7001:7002:7003:7004:7005:7006" in calls[6]
+    assert "--dependency=afterany:7004" in calls[4]                         # ... F3 after avg
+    assert "--mem=16G" in calls[0] and "--time=12:00:00" in calls[0] and "--cpus-per-task=4" in calls[0]   # eml
+    assert "--mem=32G" in calls[1] and "--cpus-per-task=8" in calls[1]       # safe
+    assert "N3_MODE=aggregate" in calls[5] and "--dependency=afterany:7001:7002:7003:7004:7005" in calls[5]
+    assert not any("safe_lstm" in c for c in calls)
+    r = subprocess.run([_bash(), script, "--test", "dry-run", "--heldout-task", "4", "--groups", "safe_lstm",
+                        "--dry-run"], env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "dropped" in r.stderr
     r = subprocess.run([_bash(), script, "--test", "unseen"], env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "N3_CONFIRM" in r.stderr
     r = subprocess.run([_bash(), script, "--test", "unseen"], env={**env, "N3_CONFIRM": "ab" * 8},
@@ -875,13 +903,14 @@ def test_submit_script_sizes_groups_keeps_four_running_and_chains_the_aggregate(
     assert r.returncode == 0 and "N3_MODE=safe-check" in r.stdout
     r = subprocess.run([_bash(), script, "--test", "dry-run"], env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "--heldout-task" in r.stderr
-    assert len((tmp_path / "calls").read_text().splitlines()) == 7         # dry runs submitted nothing
+    assert len((tmp_path / "calls").read_text().splitlines()) == 6         # dry runs submitted nothing
 
 
 def test_cli_groups_and_argument_errors(tmp_path):
     r = subprocess.run([sys.executable, str(REPO / "scripts" / "n3.py"), "groups"], capture_output=True, text=True,
                        env=_env(PYTHONPATH=str(REPO)))
-    assert r.returncode == 0 and "0 safe_lstm D3" in r.stdout and "3 layers A1 F-L F-M" in r.stdout
+    assert r.returncode == 0 and "0 eml EMLF3 EMLscore" in r.stdout and "2 layers A1 F-L F-M" in r.stdout
+    assert "safe_lstm" not in r.stdout and "D3" not in r.stdout
     r = subprocess.run([sys.executable, str(REPO / "scripts" / "n3.py"), "run", "--test", "dry-run", "--group",
                         "layers", "--cache", str(tmp_path), "--out", str(tmp_path)], capture_output=True, text=True,
                        env=_env(PYTHONPATH=str(REPO)))
