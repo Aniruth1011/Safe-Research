@@ -30,12 +30,16 @@ HORIZONS = ("full", "task_min_step")
 
 
 class SharedCache:
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, reader=None):
+        """reader: optional callable(path) -> array that replaces np.load(path, mmap_mode="r") for feature files
+        (e.g. a sequential whole-file reader on a shared file system). It is only ever called from _array, i.e.
+        after records() has checked the split lock; it changes how a file is read, never which files may be read."""
         self.root = Path(root)
         self.manifest = json.loads((self.root / "manifest.json").read_text())
         self.episodes = pd.read_csv(self.root / "episodes.csv")
         self.layer_names = manifest_layer_names(self.manifest)  # one name per layer index (33 or 34)
         self._mm: dict = {}
+        self._reader = reader
 
     def _array(self, pool: str, split: str, layer: int) -> np.ndarray:
         key = (pool, split, layer)
@@ -45,7 +49,7 @@ class SharedCache:
             try:  # on the shared CARC cache unseen_test/ is drwx------: even exists() is a PermissionError there
                 present = path.exists()
                 if present:
-                    self._mm[key] = np.load(path, mmap_mode="r")
+                    self._mm[key] = self._reader(path) if self._reader is not None else np.load(path, mmap_mode="r")
             except PermissionError:
                 raise PermissionError(f"{path}: permission denied{hint or ' (ask the cache owner for read access)'}") \
                     from None

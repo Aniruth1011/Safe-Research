@@ -248,23 +248,30 @@ class AvgSource:
     Each member layer is read once; its per-task sums give every fold's statistics, and it is added into one float32
     accumulator per fold and split (about 2.4 GB per fold on cache v1, so ~17 GB for 7 folds)."""
 
-    def __init__(self, data: LotoData, members: list[int], folds: list[Fold], chunk_rows: int = 8192, log=print):
+    def __init__(self, data: LotoData, members: list[int], folds: list[Fold], chunk_rows: int = 8192, log=print,
+                 on_member=None):
+        """on_member(layer, {held_out: (mean, floored std)}), optional: called once per member layer with each fold's
+        statistics of that layer (the N3 runner uses it to z-score its test features with the same statistics)."""
         self.data, self.members, self.folds = data, [int(l) for l in members], list(folds)
         self.acc: dict[int, dict[str, np.ndarray]] = {}
         self.digests: dict[int, list[str]] = {f.held_out: [] for f in self.folds}
         for i, layer in enumerate(self.members):
             arrays = data.read_layer(layer)
             sums = task_sums(data.episodes, arrays)
+            member_stats = {}
             for f in self.folds:
                 mean, std, n = fold_stats(sums, f.train_tasks)
                 self.digests[f.held_out].append(stats_digest([(mean, std, n)]))
                 sd = np.maximum(std, STD_FLOOR)
+                member_stats[f.held_out] = (mean, sd)
                 acc = self.acc.setdefault(f.held_out, {s: np.zeros(a.shape, np.float32) for s, a in arrays.items()})
                 for split, x in arrays.items():
                     if x.shape != acc[split].shape:
                         raise ValueError(f"layer {layer} {split} has shape {x.shape}, earlier layers {acc[split].shape}")
                     for a in range(0, x.shape[0], chunk_rows):
                         acc[split][a:a + chunk_rows] += (x[a:a + chunk_rows].astype(np.float32) - mean) / sd
+            if on_member is not None:
+                on_member(layer, member_stats)
             del arrays
             log(f"avg: layer {layer} added ({i + 1}/{len(self.members)}) for {len(self.folds)} folds")
         for per_split in self.acc.values():

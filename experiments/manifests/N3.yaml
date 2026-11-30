@@ -1,0 +1,42 @@
+experiment:
+  id: N3
+  name: locked_final_evaluation_unseen_tasks
+  owner: Akash
+  status: VALIDATED   # runner built and tested on synthetic caches only; nothing run on CARC, unseen_test never read
+  spec: docs/n3_preregistration.md (unchanged copy; its sha256 is recorded in every output; the unseen run refuses a DRAFT)
+  what: train every detector on all 350 seen episodes (train + seen_val, tasks 1,2,4,6,7,8,9), test once on unseen_test (150 episodes, tasks 0,3,5); dry-run mode holds out one seen task instead (equals LOTO fold-T rows)
+  detectors:
+    A1: L32, B6 probe, training-z-scored (comparator)
+    F-L: L31, B6 (co-primary test 1, pooled ROC-AUC)
+    F-M: L12, B6 (co-primary test 2, task-mean ROC-AUC)
+    F-A: all-layer average (z-scored L1-31 + L33), B6
+    F-3: F3 static_weight_fusion L3+L21+L31 (loto.F3_SETTINGS)
+    EMLF3: F3 on [em*, late*], em* in 1-20 / late* in 27-33 by inner LOTO over the training tasks (default on)
+    EMLscore: mean of train-z-scored B6 step scores of em*, late* (default on)
+    D1: SAFE IndepModel raw L32, C1 winner (lr 3e-4, lambda 1.0, batch 64, 1000 epochs, final epoch)
+    D2: SAFE IndepModel training-z-scored L32, C1-norm winner (lr 1e-4, lambda 1e-2, otherwise as D1)
+    D3: SAFE LstmModel raw L32, C2 winner (lr 3e-4, lambda 1.0, batch 64, 1000 epochs)
+    D4: SAFE EmbedModel cosine k-NN raw L32, C3 winner (topk 10, cumsum, all training episodes)
+  statistics:
+    co_primary: [F-L vs A1 pooled ROC-AUC, F-M vs A1 task-mean ROC-AUC]; two-sided alpha 0.025 each, 97.5% CIs
+    secondary_holm: pooled F-M/F-A/F-3 vs A1, F-L vs F-3, F-L vs D1, A1 vs D1; task-mean EMLF3/EMLscore vs A1; alpha 0.05, 95% CIs
+    bootstrap: 10000 resamples, strata task x outcome, metric averaged over seeds 0-2 inside each resample, percentile CIs, paired (same resamples), two-sided p
+    descriptive: per detector pooled / per-task / task-mean ROC-AUC, PR-AUC, TPR@5%FPR (mean +- std over seeds) + 95% CIs; per-task ROC-AUC 95% CIs for every detector
+  implementation_files:
+    - failure_prob/engine/n3.py
+    - failure_prob/engine/safe_adapter.py
+    - failure_prob/engine/loto.py (AvgSource on_member hook)
+    - collection/load_cache.py (SharedCache optional reader; lock unchanged)
+    - scripts/n3.py
+    - scripts/carc/n3.slurm
+    - scripts/carc/submit_n3.sh
+    - docs/n3.md
+    - docs/n3_preregistration.md
+  tests:
+    - python -m pytest -q tests/test_n3.py
+  validation_pending_on_carc:
+    - scripts/carc/submit_n3.sh --safe-check   # adapter vs committed C1 (seed 0 pooled B4 ROC-AUC 0.758930) and C3 seen_val scores
+    - scripts/carc/submit_n3.sh --test dry-run --heldout-task 4 --compare-loto "<LOTO folder> <EM+L folder>"
+  carc: scripts/carc/submit_n3.sh (N3_PYTHON, N3_CACHE_DIR, N3_OUT exported; account via SBATCH_ACCOUNT, never in a file)
+  doc: docs/n3.md
+  note: Validated on synthetic caches only; every number produced so far is synthetic. Not trained or evaluated on the real cache.

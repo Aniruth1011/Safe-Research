@@ -6,6 +6,8 @@ Question: does reading (or fusing) an intermediate layer of the frozen OpenVLA-7
 (L32) when the detector must generalize to a task it was not trained on? The seen_val depth sweep (R1) trains and
 scores on the same 7 tasks. LOTO holds out one whole task at a time.
 
+N3 (the final unseen-task evaluation) extends this runner by one more fold: `docs/n3.md`.
+
 Code: `failure_prob/engine/loto.py` (protocol, metrics), `scripts/loto.py` (CLI), `scripts/carc/loto.slurm` and
 `scripts/carc/submit_loto.sh` (CARC). Tests: `tests/test_loto.py`.
 
