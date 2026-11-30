@@ -1,0 +1,32 @@
+experiment:
+  id: R1_R3_R4
+  name: single_layer_depth_sweep
+  owner: Akash
+  model: B6 framework_mlp probe, one layer at a time
+  status: TRAINED   # trained on train, evaluated on seen_val; unseen_test not used
+  rows:
+    R1: {what: "mean pooling, train-normalized", layers: 0-33 + avg, folder: mean-trainnorm-train_full-framework_mlp_b6-b4}
+    R3: {what: "first / last token pooling, train-normalized", layers: [27, 29, 30, 31, 32], folders: [first-trainnorm-train_full-framework_mlp_b6-b4, last-trainnorm-train_full-framework_mlp_b6-b4]}
+    R4: {what: "mean pooling, raw features", layers: 0-33 + avg, folder: mean-raw-train_full-framework_mlp_b6-b4}
+  seen_val_metrics:   # ROC-AUC x100, seed means; pooled / per-task mean
+    R1: {L29: "75.6 / 70.5", L31: "77.1 / 68.4", L32: "75.4 / 67.4", avg: "73.7 / 69.8"}
+    R4: {L29: "73.9 / 64.1", L31: "77.8 / 70.5", L32: "75.8 / 68.2", avg: "73.7 / 69.8"}
+  data:
+    cache: shared cache v1 (collection/load_cache.py), manifest sha256 4a671447e699ed321b4e104634e0dfde270b1540b5e8099db6e3f661848a122e
+    layers: 0 = embeddings, 1-31 = blocks, 32 = block 32 after final RMSNorm (SAFE's feature), 33 = block 32 before norm, avg (-1) = mean of z-scored layers 1-31 and 33 (S5)
+    splits: train (210 episodes) for training, seen_val (140) for evaluation; unseen_test never loaded
+  probe: {name: framework_mlp, hidden_dim: 64, dropout: 0.1, lr: 3.0e-4, batch_size: 8, epochs: 150, early_stopping: "loss on a 15% train holdout, patience 10"}
+  evaluator: b4 (episode_max_at_task_min_step_v1)
+  seeds: [0, 1, 2]
+  metrics: ROC-AUC, PR-AUC, TPR@5%FPR, per-task ROC-AUC mean; 95% CIs from 1000 bootstrap resamples over seen_val episodes
+  implementation_files:
+    - scripts/depth_sweep.py
+    - scripts/carc/depth_sweep.slurm
+    - scripts/carc/depth_sweep_aggregate.slurm
+    - scripts/carc/submit_depth_sweep.sh
+  training_command: SWEEP_POOL=<mean|first|last> SWEEP_NORMALIZE=<0|1> scripts/carc/submit_depth_sweep.sh
+  code_commit: {R1: 31b9ffc, R4: 31b9ffc, R3: 443e49a}
+  results:
+    - experiments/results/depth_sweep/README.md
+    - experiments/results/depth_sweep/<folder>/{summary.csv,per_task.csv,results.csv,config.json,depth_curve.png}
+  note: single fixed split; seen_val only. Not comparable to SAFE's published 3-split numbers.
