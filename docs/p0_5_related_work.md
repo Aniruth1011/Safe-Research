@@ -25,20 +25,22 @@ cited for context. **Dhyan, please confirm which one was meant.**
 | Detector | Pooled | Per-task mean |
 |---|---|---|
 | Best single layer, L31 (block31) | **77.1** | 68.4 |
+| Best per-task layer, L29 (block29) | 75.6 | **70.5** |
 | SAFE's layer, L32 (post-norm final) | 75.4 | 67.4 |
-| S5 all-layer average | 73.7 | **69.8** |
+| S5 all-layer average | 73.7 | 69.8 |
 | Score-level selection S1 / S2 / S3 | 77.4 / 77.0 / 77.7 | — |
-| Feature fusion F1 / F2 / F3 (PR #11, not merged) | 74.99 / 74.49 / 75.59 | — |
-| F6 top-K, K = 1…4 (PR #11, not merged) | 77.38 / 76.94 / 75.78 / 75.64 | — |
-| SAFE repro MLP / LSTM / kNN (PR #7, not merged) | 75.52 / 74.18 / 67.65 | 63.4 / 68.4 / 51.9 |
+| Feature fusion F1 / F2 / F3 (PR #11) | 74.99 / 74.49 / 75.59 | — |
+| F6 top-K, K = 1…4 (PR #11) | 77.38 / 76.94 / 75.78 / 75.64 | — |
+| SAFE repro MLP / LSTM / kNN (PR #7) | 75.52 / 74.18 / 67.65 | 63.4 / 68.4 / 51.9 |
 
 SAFE repro PR-AUC (same runs, for reference): 74.94 / 75.32 / 69.48. All SAFE
 repro numbers are 3-seed means, recomputed with our evaluator in C4.
 
 Reading: no selected or fused detector is clearly better than the best single
 late layer; all differences are inside the ±7 CI. The all-layer average is
-worse pooled but best per-task. Adding layers to the fusion (F6 K=1→4) lowers
-the score, which is consistent with extra capacity, not extra signal.
+worse pooled and, per-task, slightly below L29 (69.8 vs 70.5), so it is not
+best on either view. Adding layers to the fusion (F6 K=1→4) lowers the score,
+which is consistent with extra capacity, not extra signal.
 
 ## 3. Narrowed novelty claim
 
@@ -70,7 +72,8 @@ Phrasing to **avoid** until the unseen_test numbers are in: "beats SAFE",
 
 - Final unseen_test run (tasks 0, 3, 5; locked). If selection or the average
   beats L31/L32 there by more than the CI, the original claim comes back.
-- Report per-task as well as pooled, since the average wins per-task.
+- Report per-task as well as pooled, since the per-task ranking differs
+  (L29 first, L30 second, the average tied with L27).
 - R2 fine sweep (Akash) → rerun `scripts/select_layers.py`.
 
 ## Sources
