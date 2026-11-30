@@ -34,7 +34,7 @@ detector on the 350 seen episodes. Fixed settings, no tuning on unseen data. See
 | F-M | **L12**, B6 probe, normalized | B6, layer 12 | finalist, co-primary test 2 |
 | F-A | All-layer average `avg`, B6 probe, normalized | B6 | finalist (secondary) |
 | F-3 | F3 static-weight fusion (Dhyan), L3+L21+L31, normalized | F3 config from `docs/results/fusion_F1_F2_F3_F6.md` (proj 64, lr 3e-4, dropout 0.1, wd 0, rest B6) | finalist (secondary) |
-| F-EM | EM+L: nested early-middle (1–20) + late (27–33) pair, via F3 (EMLF3) and via score combo (EMLscore) | layers chosen by inner LOTO on the 350 seen episodes, then frozen | included if its LOTO run completes + is committed (section 4); secondary, task-mean |
+| F-EM | EM+L: nested early-middle (1–20) + late (27–33) pair, via F3 (EMLF3) and via score combo (EMLscore) | layers chosen by inner LOTO on the 350 seen episodes, then frozen | included if its LOTO run completes + is committed (section 4); secondary: both task-mean, EMLscore also pooled |
 | D1 | SAFE MLP raw (C1, SAFE IndepModel) on L32 | C1 winner: lr 3e-4, λ 1.0, batch 64, 1000 epochs, final epoch | baseline; in two secondary tests (section 6) |
 | D2 | SAFE MLP normalized on L32 | C1-norm winner: lr 1e-4, λ 1e-2, otherwise as D1 | descriptive, no tests |
 | D4 | SAFE cosine k-NN (C3, SAFE EmbedModel) on L32 | C3 winner: cosine, top-k 10, cumsum, all training episodes (deterministic; seeds identical) | descriptive, no tests |
@@ -62,6 +62,8 @@ never presented as superseding or comparable to the results here.
   both included **regardless of their LOTO results**, as a planned contrast for the early+late hypothesis,
   provided the EM+L LOTO run completes and its results are committed (branch akash/loto-emL) and cited here
   before sign-off. If the run does not complete or is not committed by sign-off, both are dropped.
+- EM+L LOTO run completed 2026-11-30 and committed: `experiments/results/loto/emL-b6-b4/` (branch akash/loto-emL
+  f3ca563; per-fold picks in `selection/selection.csv`). Condition met ⇒ EMLF3 and EMLscore included.
 - Machine-readable status, set at sign-off and read by the N3 runner (INCLUDED or DROPPED):
   `EM+L status: INCLUDED`
 - Finalist list agreed with Aniruth 2026-11-29: L31, L12, avg, F3 (+ EM+L per the rule above); SAFE MLP/k-NN
@@ -91,7 +93,12 @@ estimates should be read with their CIs.
   - on pooled unseen ROC-AUC: F-M vs A1; F-A vs A1; F-3 vs A1; F-L vs F-3; F-L vs D1 (L31-B6 vs SAFE MLP raw);
     A1 vs D1 (probe effect at the same layer, L32-B6 vs SAFE MLP raw);
   - on task-mean unseen ROC-AUC: EMLF3 vs A1 and EMLscore vs A1 (F-EM, see section 4), because EM+L may use
-    different layers per LOTO fold, which makes its pooled LOTO AUC a mix of differently-built models.
+    different layers per LOTO fold, which makes its pooled LOTO AUC a mix of differently-built models;
+  - on pooled unseen ROC-AUC: EMLscore vs A1 (added 2026-11-30, after the EM+L LOTO results and before any unseen
+    access). Rationale: EMLscore was chosen from LOTO; in N3, EM+L is a single model (one em*/late* pair selected
+    by inner LOTO over the 7 seen tasks) trained on all 350 episodes, so the pooled-mixing concern above does not
+    apply to the unseen evaluation. The task-mean test is kept.
+  The Holm family therefore has 9 tests.
   Everything else is descriptive.
 - Per-task ROC-AUC for every detector in section 3 (comparator, finalists, D1, D2, D4) on each of tasks 0, 3, 5, with
   95% CIs from a bootstrap over that task's episodes stratified by outcome (10,000 resamples, seed-averaged as

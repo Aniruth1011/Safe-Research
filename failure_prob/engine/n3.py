@@ -70,7 +70,7 @@ ROLES = {"A1": "comparator for all tests (L32-B6)", "F-L": "finalist, co-primary
          "F-M": "finalist, co-primary test 2 (L12-B6)", "F-A": "finalist, secondary (all-layer average avg-B6)",
          "F-3": "finalist, secondary (F3 static-weight fusion L3+L21+L31)",
          "EMLF3": "F-EM via F3 on [em*, late*], secondary (task-mean)",
-         "EMLscore": "F-EM via mean of train-z-scored B6 scores of em*, late*, secondary (task-mean)",
+         "EMLscore": "F-EM via mean of train-z-scored B6 scores of em*, late*, secondary (task-mean and pooled)",
          "D1": "SAFE MLP raw (C1 winner), descriptive + Holm contrasts vs F-L and A1",
          "D2": "SAFE MLP normalized (C1-norm winner), descriptive",
          "D4": "SAFE cosine k-NN (C3 winner), descriptive"}
@@ -90,7 +90,8 @@ PRIMARY = (("test 1", "F-L", "A1", "roc_auc"), ("test 2", "F-M", "A1", "roc_auc_
 PRIMARY_ALPHA, PRIMARY_CI = 0.025, 0.975
 SECONDARY = (("F-M", "A1", "roc_auc"), ("F-A", "A1", "roc_auc"), ("F-3", "A1", "roc_auc"), ("F-L", "F-3", "roc_auc"),
              ("F-L", "D1", "roc_auc"), ("A1", "D1", "roc_auc"),
-             (L.EMLF3, "A1", "roc_auc_taskmean"), (L.EMLSCORE, "A1", "roc_auc_taskmean"))
+             (L.EMLF3, "A1", "roc_auc_taskmean"), (L.EMLSCORE, "A1", "roc_auc_taskmean"),
+             (L.EMLSCORE, "A1", "roc_auc"))   # pooled EMLscore test added 2026-11-30 (pre-reg section 6)
 SECONDARY_ALPHA, SECONDARY_CI, DESCRIPTIVE_CI = 0.05, 0.95, 0.95
 
 RUN_CONFIG, ATTEMPTS, RUNNING, COMPLETE = "run_config.json", "attempts.jsonl", "RUNNING", "COMPLETE"

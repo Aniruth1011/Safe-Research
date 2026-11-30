@@ -21,7 +21,7 @@ experiment:
   groups: eml, safe (D1, D2, D4), layers, avg, F3 -> aggregate (afterany); first 4 at once, F3 after avg
   statistics:
     co_primary: [F-L vs A1 pooled ROC-AUC, F-M vs A1 task-mean ROC-AUC]; two-sided alpha 0.025 each, 97.5% CIs
-    secondary_holm: pooled F-M/F-A/F-3 vs A1, F-L vs F-3, F-L vs D1, A1 vs D1; task-mean EMLF3/EMLscore vs A1; alpha 0.05, 95% CIs
+    secondary_holm: pooled F-M/F-A/F-3 vs A1, F-L vs F-3, F-L vs D1, A1 vs D1; task-mean EMLF3/EMLscore vs A1; pooled EMLscore vs A1 (9 tests); alpha 0.05, 95% CIs
     bootstrap: 10000 resamples, strata task x outcome, metric averaged over seeds 0-2 inside each resample, percentile CIs, paired (same resamples), two-sided p
     descriptive: per detector pooled / per-task / task-mean ROC-AUC, PR-AUC, TPR@5%FPR (mean +- std over seeds) + 95% CIs; per-task ROC-AUC 95% CIs for every detector
   implementation_files:

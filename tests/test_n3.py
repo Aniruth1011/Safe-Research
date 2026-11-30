@@ -522,7 +522,7 @@ def test_primary_and_secondary_tables(dry_root, cache):
     assert ((p.p_two_sided < 0.025) == p.significant).all()
     s = pd.read_csv(dry_root / "stats" / "secondary.csv")
     assert list(zip(s.detector, s.reference, s.metric)) == [tuple(x) for x in N.SECONDARY]
-    assert (s.holm_family_size == 8).all() and (s.ci_level == 0.95).all()
+    assert (s.holm_family_size == 9).all() and (s.ci_level == 0.95).all()
     adj, rej = N.holm(s.p_two_sided.tolist())
     assert s.p_holm.tolist() == pytest.approx(adj) and s.reject_holm.tolist() == rej
     summ = pd.read_csv(dry_root / "stats" / "summary.csv").set_index("detector")
