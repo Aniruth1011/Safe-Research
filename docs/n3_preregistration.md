@@ -14,7 +14,9 @@ frozen OpenVLA-7B beat one that reads the final layer (SAFE's feature, L32)?
 - **Training data: train + seen_val = all 350 seen-task episodes** (tasks 1, 2, 4, 6, 7, 8, 9).
   *Change from the progress-report protocol*, which trained on train (210) only and used seen_val for selection.
   Model selection is now done on LOTO (W1), so seen_val is free to train on.
-- **Test data: unseen_test, 150 episodes, tasks 0, 3, 5.** Loaded once, by the N3 runner only, after the unlock.
+- **Test data: unseen_test, 150 episodes, tasks 0, 3, 5.** Read by the N3 runner only, after the unlock: only the
+  scoring jobs read unseen_test, each needed layer at most once per job, all in one submission; no unseen results
+  are looked at before all jobs finish.
 - Normalization: per-feature z-score with mean/std computed from the 350 training episodes (same definition as
   the B5 train statistics and the LOTO fold statistics), recomputed for N3. The cache's `norm_stats/` are not used.
 - Horizon / scoring (B4): episode score = max per-step score over steps `[0, min(length, task_min_step))`,
@@ -59,6 +61,8 @@ never presented as superseding or comparable to the results here.
   both included **regardless of their LOTO results**, as a planned contrast for the early+late hypothesis,
   provided the EM+L LOTO run completes and its results are committed (branch akash/loto-emL) and cited here
   before sign-off. If the run does not complete or is not committed by sign-off, both are dropped.
+- Machine-readable status, set at sign-off and read by the N3 runner (INCLUDED or DROPPED):
+  `EM+L status: INCLUDED`
 - Finalist list agreed with Aniruth 2026-11-29: L31, L12, avg, F3 (+ EM+L per the rule above); SAFE MLP/LSTM/k-NN
   baselines (SAFE MLP raw also in two secondary tests).
 
@@ -100,7 +104,9 @@ estimates should be read with their CIs.
 - Runner built with tests and dry-run with a held-out seen task standing in for unseen, before unlock.
 - unseen_test is read only behind the runner's explicit `allow_unseen` flag, in Akash's account, after Akash
   unlocks it on CARC; the runner is submitted once; Akash relocks after it finishes.
-- Every detector in section 3 runs in that one submission. Raw per-step and per-episode unseen scores are saved.
+- Every detector in section 3 runs in that one submission. Only the scoring jobs read unseen_test, each needed
+  layer at most once per job; no unseen results are looked at before all jobs finish. Raw per-step and per-episode
+  unseen scores are saved.
 - No reruns, no new variants, no changed settings after unlock. A crashed job may be resubmitted unchanged
   (same commit, same config), logged with the reason. The run's completion marker is written only after all
   scoring has finished, so a crash does not block the unchanged resubmit.

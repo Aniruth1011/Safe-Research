@@ -8,7 +8,7 @@
         [--compare-loto <LOTO folder> [<EM+L folder>]]
 
     # the real N3 (once; Akash's account, after the unlock)
-    N3_CONFIRM=<sha256 prefix of docs/n3_preregistration.md> \
+    N3_CONFIRM=<full sha256 of docs/n3_preregistration.md, recorded at sign-off> \
         python scripts/n3.py run --test unseen --allow-unseen --group <group> --cache ... --out <N3 folder>
     N3_CONFIRM=... python scripts/n3.py aggregate --test unseen --allow-unseen --out <N3 folder>
 
@@ -53,7 +53,8 @@ def _common(p) -> None:
     p.add_argument("--allow-unseen", action="store_true", help="unseen only; also needs N3_CONFIRM")
     p.add_argument("--out", default=os.environ.get("N3_OUT"), help="N3 output folder (default $N3_OUT)")
     p.add_argument("--seeds", type=int, nargs="+", default=None, help="default: protocol.TRAIN_SEEDS (0 1 2)")
-    p.add_argument("--no-eml", action="store_true", help="dry-run/testing only: leave out EMLF3 + EMLscore")
+    p.add_argument("--no-eml", action="store_true", help="leave out EMLF3 + EMLscore (optional in dry-run; in the unseen run required iff the pre-registration "
+                        "says `EM+L status: DROPPED`)")
     p.add_argument("--bootstrap", type=int, default=10000, help="dry-run only: resamples (pre-registered 10000)")
     p.add_argument("--reason", default=os.environ.get("N3_REASON", ""), help="why this (re)submission ($N3_REASON)")
     p.add_argument("--submission", default=os.environ.get("N3_SUBMISSION", ""),
@@ -92,12 +93,12 @@ def main(argv=None) -> int:
             return EXIT_GUARD
         from failure_prob.engine import n3 as N
         try:
-            N.check_unseen_unlock(True, os.environ.get("N3_CONFIRM"))
+            N.check_unseen_unlock(True, os.environ.get("N3_CONFIRM"), eml=not args.no_eml)
         except N.GuardError as e:
             log(f"REFUSED: {e}")
             return EXIT_GUARD
-        if args.no_eml or args.bootstrap != 10000 or args.seeds not in (None, [0, 1, 2]):
-            log("REFUSED: the unseen run uses the pre-registered detectors, seeds 0 1 2 and 10000 resamples")
+        if args.bootstrap != 10000 or args.seeds not in (None, [0, 1, 2]):
+            log("REFUSED: the unseen run uses the pre-registered seeds 0 1 2 and 10000 resamples")
             return EXIT_GUARD
 
     from failure_prob.engine import n3 as N
@@ -129,7 +130,7 @@ def main(argv=None) -> int:
     if args.cmd == "aggregate":
         try:
             N.aggregate(cfg, Path(args.out), compare_loto=args.compare_loto, reason=args.reason,
-                        submission=args.submission, log=log)
+                        submission=args.submission, log=log, confirm=os.environ.get("N3_CONFIRM"))
         except N.Incomplete as e:
             for k, v in e.missing.items():
                 log(f"MISSING: {k}: {v}")

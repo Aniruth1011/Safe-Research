@@ -4,6 +4,7 @@ experiment:
   owner: Akash
   status: VALIDATED   # runner built and tested on synthetic caches only; nothing run on CARC, unseen_test never read
   spec: docs/n3_preregistration.md (unchanged copy; its sha256 is recorded in every output; the unseen run refuses a DRAFT)
+  unseen_guard: --allow-unseen + N3_CONFIRM = the full sha256 of the on-disk pre-registration (recorded at sign-off in DECISIONS.md with the commit); refuses a DRAFT; the pre-reg line `EM+L status: INCLUDED|DROPPED` must agree with --no-eml (missing/other value -> refused)
   what: train every detector on all 350 seen episodes (train + seen_val, tasks 1,2,4,6,7,8,9), test once on unseen_test (150 episodes, tasks 0,3,5); dry-run mode holds out one seen task instead (equals LOTO fold-T rows)
   detectors:
     A1: L32, B6 probe, training-z-scored (comparator)
@@ -11,8 +12,8 @@ experiment:
     F-M: L12, B6 (co-primary test 2, task-mean ROC-AUC)
     F-A: all-layer average (z-scored L1-31 + L33), B6
     F-3: F3 static_weight_fusion L3+L21+L31 (loto.F3_SETTINGS)
-    EMLF3: F3 on [em*, late*], em* in 1-20 / late* in 27-33 by inner LOTO over the training tasks (default on)
-    EMLscore: mean of train-z-scored B6 step scores of em*, late* (default on)
+    EMLF3: F3 on [em*, late*], em* in 1-20 / late* in 27-33 by inner LOTO over the training tasks (on unless the pre-reg says `EM+L status: DROPPED`)
+    EMLscore: mean of train-z-scored B6 step scores of em*, late* (on unless the pre-reg says `EM+L status: DROPPED`)
     D1: SAFE IndepModel raw L32, C1 winner (lr 3e-4, lambda 1.0, batch 64, 1000 epochs, final epoch)
     D2: SAFE IndepModel training-z-scored L32, C1-norm winner (lr 1e-4, lambda 1e-2, otherwise as D1)
     D3: SAFE LstmModel raw L32, C2 winner (lr 3e-4, lambda 1.0, batch 64, 1000 epochs)

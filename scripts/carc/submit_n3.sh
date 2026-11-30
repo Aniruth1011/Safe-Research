@@ -5,13 +5,16 @@
 #
 #   export N3_PYTHON=<env>/bin/python N3_CACHE_DIR=<cache>/v1 N3_OUT=<N3 output folder>
 #   scripts/carc/submit_n3.sh --test dry-run --heldout-task 4 [--compare-loto "<loto folder> <eml folder>"] [--dry-run]
-#   N3_CONFIRM=<sha256 prefix of docs/n3_preregistration.md> scripts/carc/submit_n3.sh --test unseen [--dry-run]
+#   N3_CONFIRM=<full sha256 of docs/n3_preregistration.md, as recorded at sign-off in DECISIONS.md> \
+#       scripts/carc/submit_n3.sh --test unseen [--no-eml] [--dry-run]
 #   scripts/carc/submit_n3.sh --safe-check [--dry-run]        # SAFE adapter vs C1/C3 (train split -> seen_val)
 #
 # --groups        subset to (re)submit, default all: safe_lstm,eml,safe,layers,avg,F3. A resubmit after a crash uses
 #                 the same commit and configuration (the jobs refuse anything else); completed seeds are reused.
 # --reason        why this submission (required by the jobs for an unseen resubmit; logged in attempts.jsonl)
 # --exclude       nodes to avoid (default: $EXCLUDE_NODES)
+# --no-eml        leave out EMLF3 + EMLscore (and the eml group). Optional in a dry-run; in the unseen run the jobs
+#                 require it iff the pre-registration says `EM+L status: DROPPED` and refuse it if INCLUDED
 # --no-aggregate  do not chain the aggregate job
 # --dry-run       print the sbatch commands without submitting
 # Sizing per group (cpus / memory / time; override with <GROUP>_MEM / <GROUP>_TIME, e.g. SAFE_LSTM_TIME):
@@ -31,7 +34,7 @@ die() { echo "submit_n3.sh: $*" >&2; exit 1; }
 [ -z "${SLURM_JOB_ID:-}" ] || die "run this on a login node, not inside a job"
 
 TEST="" HELD="" GROUPS_="safe_lstm,eml,safe,layers,avg,F3" EXCLUDE="${EXCLUDE_NODES:-}" AGG=1 DRY=0 COMPARE=""
-REASON="${N3_REASON:-}" SAFECHECK=0
+REASON="${N3_REASON:-}" SAFECHECK=0 NOEML=0
 while [ $# -gt 0 ]; do
   case $1 in
     --test) TEST=${2:?}; shift 2 ;;
@@ -41,9 +44,10 @@ while [ $# -gt 0 ]; do
     --reason) REASON=${2:?}; shift 2 ;;
     --exclude) EXCLUDE=${2:?}; shift 2 ;;
     --no-aggregate) AGG=0; shift ;;
+    --no-eml) NOEML=1; shift ;;
     --safe-check) SAFECHECK=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -70,7 +74,9 @@ case "$TEST" in
            TEXP="N3_TEST=dry-run,N3_HELDOUT_TASK=$HELD" ;;
   unseen)  [ -z "$HELD" ] || die "--heldout-task belongs to --test dry-run"
            [ -z "$COMPARE" ] || die "--compare-loto belongs to --test dry-run"
-           if [ "$DRY" = 0 ]; then [ -n "${N3_CONFIRM:-}" ] || die "export N3_CONFIRM=<sha256 prefix of docs/n3_preregistration.md>"; fi
+           if [ "$DRY" = 0 ]; then
+             [[ ${N3_CONFIRM:-} =~ ^[0-9A-Fa-f]{64}$ ]] || die "export N3_CONFIRM=<the full 64-hex sha256 of docs/n3_preregistration.md recorded at sign-off>"
+           fi
            TEXP="N3_TEST=unseen,N3_ALLOW_UNSEEN=1" ;;
   *) die "--test must be dry-run or unseen (see --help)" ;;
 esac
@@ -92,6 +98,10 @@ res() {   # cpus mem time for a group
     *) return 1 ;;
   esac
 }
+if [ "$NOEML" = 1 ]; then
+  TEXP="$TEXP,N3_NO_EML=1"
+  GROUPS_=$(echo ",$GROUPS_," | sed 's/,eml,/,/g; s/^,*//; s/,*$//')
+fi
 CMDS=() NAMES=()
 for g in ${GROUPS_//,/ }; do
   r=$(res "$g") || die "unknown group $g (safe_lstm, eml, safe, layers, avg, F3)"

@@ -4,7 +4,7 @@ N3 is one more "fold" of the LOTO runner (failure_prob/engine/loto.py): train ev
 on a test set.
 
     --test unseen --allow-unseen   train on all 7 seen tasks (train + seen_val, 350 episodes), test on unseen_test
-                                   (tasks 0, 3, 5, 150 episodes). Needs N3_CONFIRM=<sha256 prefix of the pre-reg>.
+                                   (tasks 0, 3, 5, 150 episodes). Needs N3_CONFIRM=<full sha256 of the pre-reg>.
     --test dry-run --heldout-task T  T a seen task: train on the other 6 seen tasks (300 episodes), test on task T
                                    (50 episodes). The whole pipeline, statistics and outputs; unseen_test is never read.
                                    B6 / avg / F3 / EM+L detectors with seed s equal the LOTO fold-T rows exactly.
@@ -21,8 +21,8 @@ Jobs ("groups", one Slurm array task each; scripts/carc/n3.slurm):
 then `aggregate` (statistics), which reads only the per-detector score files, never the cache.
 
 Unseen guard: unseen mode refuses before any file is opened unless allow_unseen is given; then it refuses unless
-N3_CONFIRM is a prefix (>= 12 hex digits) of the sha256 of docs/n3_preregistration.md and the pre-registration is no
-longer a DRAFT. The unseen features are read only through the loader's allow_unseen path
+N3_CONFIRM equals the full sha256 of docs/n3_preregistration.md, the pre-registration is no longer a DRAFT, and
+its `EM+L status: INCLUDED|DROPPED` line agrees with --no-eml (DROPPED requires it, INCLUDED refuses it). The unseen features are read only through the loader's allow_unseen path
 (collection/load_cache.SharedCache.records(..., allow_unseen=True)), each needed layer exactly once per job
 (UnseenFeatures). Dry-run mode reads through loto.LotoData (depth_sweep.SeenOnlyCache), which cannot open unseen_test.
 
@@ -39,6 +39,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -57,7 +58,6 @@ from failure_prob.protocol import TRAIN_SEEDS, UNSEEN_TASKS
 EXPERIMENT = "N3_unseen_final"
 PREREG_PATH = ds.REPO_ROOT / "docs" / "n3_preregistration.md"
 MODES = ("dry-run", "unseen")
-CONFIRM_MIN_HEX = 12
 TEST_SPLIT = "unseen_test"
 
 # ----------------------------------------------------------------------------------------------- detectors
@@ -233,24 +233,47 @@ def _secondary(cfg: N3Config):
 
 
 # ----------------------------------------------------------------------------------------------- unseen guard
-def check_unseen_unlock(allow_unseen: bool, confirm: str | None, prereg: Path | None = None) -> str:
+EML_STATUS_RE = re.compile(r"^\s*`?EM\+L status:\s*([^`\s]*)\s*`?\s*$", re.MULTILINE)
+
+
+def prereg_eml_status(path: Path | None = None) -> str:
+    """The pre-registration's machine-readable `EM+L status: INCLUDED|DROPPED` line (section 4), set at sign-off.
+    Raises GuardError when the line is missing, repeated or has any other value."""
+    found = EML_STATUS_RE.findall(Path(path or PREREG_PATH).read_text())
+    if len(found) != 1 or found[0] not in ("INCLUDED", "DROPPED"):
+        raise GuardError("docs/n3_preregistration.md needs exactly one line `EM+L status: INCLUDED` or "
+                         f"`EM+L status: DROPPED` (found {found or 'none'}); refusing the unseen run")
+    return found[0]
+
+
+def check_unseen_unlock(allow_unseen: bool, confirm: str | None, prereg: Path | None = None,
+                        eml: bool | None = None) -> str:
     """Raise GuardError unless the unseen run is explicitly unlocked. Opens no file before the flag check, and only the
-    pre-registration (a repo file) after it. Returns the pre-registration sha256."""
+    pre-registration (a repo file) after it. Checks, in order: --allow-unseen; N3_CONFIRM equals the FULL sha256 of
+    the on-disk pre-registration (64 hex digits, any case); the pre-registration is not a DRAFT; and, when `eml` is
+    given, that it agrees with the pre-registration's `EM+L status` (INCLUDED -> eml must be on, DROPPED -> off).
+    Returns the pre-registration sha256."""
     if not allow_unseen:
         raise GuardError("--test unseen reads unseen_test (the locked final benchmark); refusing without "
                          "--allow-unseen")
     if not confirm:
-        raise GuardError("--allow-unseen also needs N3_CONFIRM=<sha256 prefix of docs/n3_preregistration.md>")
+        raise GuardError("--allow-unseen also needs N3_CONFIRM=<the full sha256 of docs/n3_preregistration.md, as "
+                         "recorded at sign-off>")
     path = Path(prereg or PREREG_PATH)
     sha = prereg_sha256(path)
-    c = str(confirm).strip().lower()
-    if len(c) < CONFIRM_MIN_HEX or not all(ch in "0123456789abcdef" for ch in c) or not sha.startswith(c):
-        raise GuardError(f"N3_CONFIRM does not match the pre-registration's sha256 (needs at least {CONFIRM_MIN_HEX} "
-                         "leading hex digits of `sha256sum docs/n3_preregistration.md`)")
+    if str(confirm).strip().lower() != sha:
+        raise GuardError("N3_CONFIRM does not match the pre-registration's sha256 (it must be the full 64-hex-digit "
+                         "`sha256sum docs/n3_preregistration.md` recorded at sign-off)")
     head = "\n".join(path.read_text().splitlines()[:6])
     if "Status: DRAFT" in head or "Not signed off" in head:
         raise GuardError("docs/n3_preregistration.md is still a DRAFT (not signed off); the unseen run needs the "
                          "signed-off pre-registration committed in this checkout")
+    if eml is not None:
+        status = prereg_eml_status(path)
+        if status == "INCLUDED" and not eml:
+            raise GuardError("the pre-registration says `EM+L status: INCLUDED`; refusing --no-eml")
+        if status == "DROPPED" and eml:
+            raise GuardError("the pre-registration says `EM+L status: DROPPED`; the unseen run needs --no-eml")
     return sha
 
 
@@ -863,7 +886,7 @@ def run_group(cfg: N3Config, group: str, out: Path, loader: Path = ds.DEFAULT_LO
               submission: str = "", confirm: str | None = None, log=print, on_progress=None) -> dict:
     """One scoring job. Unseen mode: the guard runs first, before any file (cache or output) is opened."""
     if cfg.test == "unseen":
-        check_unseen_unlock(cfg.allow_unseen, confirm)
+        check_unseen_unlock(cfg.allow_unseen, confirm, eml=cfg.eml)
     if group not in GROUPS or group not in cfg.groups:
         raise ValueError(f"unknown group {group!r} (groups: {', '.join(cfg.groups)})")
     out = Path(out)
@@ -991,9 +1014,12 @@ def compare_with_loto(out: Path, cfg: N3Config, dirs, log=print) -> list[dict]:
     return rows
 
 
-def aggregate(cfg: N3Config, out: Path, compare_loto=(), reason: str = "", submission: str = "", log=print) -> dict:
+def aggregate(cfg: N3Config, out: Path, compare_loto=(), reason: str = "", submission: str = "", log=print,
+              confirm: str | None = None) -> dict:
     """Statistics from the per-detector score files only (never the cache), then COMPLETE."""
     import pandas as pd
+    if cfg.test == "unseen":
+        check_unseen_unlock(cfg.allow_unseen, confirm, eml=cfg.eml)
     out = Path(out)
     if (out / COMPLETE).exists():
         raise GuardError(f"{out / COMPLETE} exists: the statistics were already written")

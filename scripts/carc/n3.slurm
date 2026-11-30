@@ -17,10 +17,11 @@
 #   N3_CACHE_DIR   the cache version folder (scoring jobs and safe-check only)
 #   N3_OUT         the N3 output folder (one folder per run)
 #   N3_TEST        dry-run (with N3_HELDOUT_TASK=<seen task>) or unseen
-# Unseen only: N3_ALLOW_UNSEEN=1 and N3_CONFIRM=<sha256 prefix of docs/n3_preregistration.md, >= 12 hex digits>;
+# Unseen only: N3_ALLOW_UNSEEN=1 and N3_CONFIRM=<the FULL sha256 of docs/n3_preregistration.md, recorded at sign-off>;
 #   N3_REASON (required for a resubmit), N3_SUBMISSION (set by the submit script).
 # Optional: N3_MODE=run|aggregate|safe-check (default run), N3_COMPARE_LOTO (dry-run aggregate: LOTO folders, space
-#   separated), N3_SEEDS / N3_BOOTSTRAP / N3_NO_EML=1 (dry-run only), N3_THREADS, SWEEP_READ_* (the reader's limits).
+#   separated), N3_SEEDS / N3_BOOTSTRAP (dry-run only), N3_NO_EML=1
+#   (dry-run: optional; unseen: required iff the pre-registration says `EM+L status: DROPPED`), N3_THREADS, SWEEP_READ_* (the reader's limits).
 #
 # Logging: node-local log ($TMPDIR or /tmp), copied into logs/n3-<job>.out when the job ends (also on cancel/timeout).
 set -euo pipefail
@@ -89,8 +90,9 @@ else
              if [ -n "${N3_BOOTSTRAP:-}" ]; then TARGS+=(--bootstrap "$N3_BOOTSTRAP"); fi
              if [ "${N3_NO_EML:-0}" = 1 ]; then TARGS+=(--no-eml); fi ;;
     unseen)  [ "${N3_ALLOW_UNSEEN:-0}" = 1 ] || die "N3_TEST=unseen needs N3_ALLOW_UNSEEN=1 (and N3_CONFIRM)"
-             [ -n "${N3_CONFIRM:-}" ] || die "N3_TEST=unseen needs N3_CONFIRM=<sha256 prefix of the pre-registration>"
-             TARGS=(--test unseen --allow-unseen) ;;
+             [ -n "${N3_CONFIRM:-}" ] || die "N3_TEST=unseen needs N3_CONFIRM=<full sha256 of the pre-registration>"
+             TARGS=(--test unseen --allow-unseen)
+             if [ "${N3_NO_EML:-0}" = 1 ]; then TARGS+=(--no-eml); fi ;;
     *) die "set N3_TEST to dry-run or unseen (got '$TEST')" ;;
   esac
   if [ "$MODE" = aggregate ]; then

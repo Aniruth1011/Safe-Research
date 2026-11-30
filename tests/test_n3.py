@@ -57,11 +57,18 @@ def run_all(cfg, out, confirm=None, log=quiet, on_group=None, **kw):
         N.run_group(cfg, g, out, confirm=confirm, log=log, **kw)
 
 
+def signed_text(status="INCLUDED", line=None):
+    """A signed-off synthetic pre-registration with the machine-readable EM+L status line (or a custom line)."""
+    line = f"  `EM+L status: {status}`" if line is None else line
+    return ("# N3 pre-registration (synthetic test copy)\n\n**Status: SIGNED OFF.**\n\n## 4. Finalist selection\n"
+            f"- Machine-readable status, set at sign-off and read by the N3 runner (INCLUDED or DROPPED):\n{line}\n")
+
+
 @pytest.fixture
 def signed(tmp_path, monkeypatch):
     """A signed-off copy of the pre-registration (the real one is a DRAFT) and a clean checkout."""
     p = tmp_path / "prereg_signed.md"
-    p.write_text("# N3 pre-registration (synthetic test copy)\n\n**Status: SIGNED OFF.**\n")
+    p.write_text(signed_text("INCLUDED"))
     monkeypatch.setattr(N, "PREREG_PATH", p)
     monkeypatch.setattr(N, "_git_state", lambda: ("a" * 40, False))
     return N.prereg_sha256(p)
@@ -99,7 +106,7 @@ def unseen_root(cache, tmp_path_factory):
     """A synthetic UNSEEN-mode run (fake unseen split; flag + confirmation given), counting unseen reads per job."""
     tmp = tmp_path_factory.mktemp("n3_unseen")
     p = tmp / "prereg_signed.md"
-    p.write_text("# N3 pre-registration (synthetic test copy)\n\n**Status: SIGNED OFF.**\n")
+    p.write_text(signed_text("INCLUDED"))
     reads = collections.defaultdict(collections.Counter)
     opens = collections.defaultdict(collections.Counter)
     job = {"g": None}
@@ -122,9 +129,9 @@ def unseen_root(cache, tmp_path_factory):
         mp.setattr(os, "open", lambda f, *a, **k: (note(f), real_os_open(f, *a, **k))[1])
         cfg = ncfg(cache, test="unseen")
         out = tmp / "out"
-        run_all(cfg, out, confirm=N.prereg_sha256(p)[:16], on_group=lambda g: job.update(g=g))
+        run_all(cfg, out, confirm=N.prereg_sha256(p), on_group=lambda g: job.update(g=g))
         job["g"] = "aggregate"
-        N.aggregate(cfg, out, log=quiet)
+        N.aggregate(cfg, out, log=quiet, confirm=N.prereg_sha256(p).upper())
     return out, reads, opens
 
 
@@ -170,7 +177,8 @@ def test_unseen_mode_refuses_without_the_flag_or_the_confirmation_before_opening
     assert seen == []
     cfg = ncfg(cache, test="unseen")
     flipped = ("0" if signed[0] != "0" else "1") + signed[1:20]
-    for bad in (None, "", "0" * 16, signed[:8], signed[:16] + "zz", flipped):
+    for bad in (None, "", "0" * 16, signed[:8], signed[:16], signed[:63], signed + "0", signed[:62] + "zz",
+                flipped):
         with pytest.raises(N.GuardError):
             N.run_group(cfg, "layers", out, confirm=bad, log=quiet)
     assert not [s for s in seen if str(cache) in s or str(out) in s]  # only the pre-registration was read
@@ -192,10 +200,77 @@ def test_the_real_pre_registration_is_a_draft_so_unseen_is_refused_even_when_con
     sha = N.prereg_sha256()
     assert N.PREREG_PATH.name == "n3_preregistration.md" and N.PREREG_PATH.exists()
     with pytest.raises(N.GuardError, match="DRAFT"):
-        N.check_unseen_unlock(True, sha[:16])
+        N.check_unseen_unlock(True, sha)
     with pytest.raises(N.GuardError, match="DRAFT"):
         N.run_group(ncfg(cache, test="unseen"), "layers", tmp_path / "out", confirm=sha, log=quiet)
     assert not (tmp_path / "out").exists()
+
+
+def test_confirmation_must_be_the_full_sha256_in_any_case(tmp_path):
+    p = tmp_path / "pre.md"
+    p.write_text(signed_text("INCLUDED"))
+    sha = N.prereg_sha256(p)
+    assert N.check_unseen_unlock(True, sha, p) == sha
+    assert N.check_unseen_unlock(True, sha.upper(), p) == sha
+    assert N.check_unseen_unlock(True, f"  {sha}\n", p) == sha
+    for bad in (sha[:12], sha[:16], sha[:63], sha + "a", "0" * 64):
+        with pytest.raises(N.GuardError, match="full 64-hex-digit"):
+            N.check_unseen_unlock(True, bad, p)
+    p.write_text(signed_text("INCLUDED") + "\nedited after sign-off\n")      # the sha follows the file on disk
+    with pytest.raises(N.GuardError, match="does not match"):
+        N.check_unseen_unlock(True, sha, p)
+
+
+@pytest.mark.parametrize("status,eml,ok", [("INCLUDED", True, True), ("INCLUDED", False, False),
+                                           ("DROPPED", False, True), ("DROPPED", True, False)])
+def test_eml_status_line_decides_no_eml_in_the_unseen_run(tmp_path, monkeypatch, cache, status, eml, ok):
+    p = tmp_path / "pre.md"
+    p.write_text(signed_text(status))
+    sha = N.prereg_sha256(p)
+    assert N.prereg_eml_status(p) == status
+    if ok:
+        assert N.check_unseen_unlock(True, sha, p, eml=eml) == sha
+    else:
+        with pytest.raises(N.GuardError, match=status):
+            N.check_unseen_unlock(True, sha, p, eml=eml)
+    # the engine entry points and the CLI enforce it too, before any cache or output file is touched
+    monkeypatch.setattr(N, "PREREG_PATH", p)
+    monkeypatch.setattr(N, "_git_state", lambda: ("a" * 40, False))
+    out = tmp_path / "out"
+    cfg = N.N3Config(cache_dir=str(cache), test="unseen", allow_unseen=True, eml=eml, **KW)
+    if not ok:
+        with pytest.raises(N.GuardError, match=status):
+            N.run_group(cfg, "layers", out, confirm=sha, log=quiet)
+        with pytest.raises(N.GuardError, match=status):
+            N.aggregate(cfg, out, confirm=sha, log=quiet)
+        monkeypatch.setenv("N3_CONFIRM", sha)
+        argv = ["run", "--test", "unseen", "--allow-unseen", "--group", "layers", "--cache", str(cache), "--out",
+                str(out)] + ([] if eml else ["--no-eml"])
+        assert _cli()(argv) == 5
+        assert not out.exists()
+    else:
+        assert L.EMLF3 in cfg.detectors if eml else (L.EMLF3 not in cfg.detectors and "eml" not in cfg.groups)
+
+
+@pytest.mark.parametrize("line", ["", "  `EM+L status: MAYBE`", "  `EM+L status: included`", "  EM+L status:",
+                                  "  `EM+L status: INCLUDED`\n  `EM+L status: DROPPED`"])
+def test_a_missing_or_invalid_eml_status_line_refuses_the_unseen_run(tmp_path, line):
+    p = tmp_path / "pre.md"
+    p.write_text(signed_text(line=line))
+    sha = N.prereg_sha256(p)
+    for eml in (True, False):
+        with pytest.raises(N.GuardError, match="EM\\+L status"):
+            N.check_unseen_unlock(True, sha, p, eml=eml)
+
+
+def test_the_real_pre_registration_has_a_valid_eml_status_line():
+    assert N.prereg_eml_status() in ("INCLUDED", "DROPPED")
+
+
+def test_dry_run_keeps_no_eml_optional(cache):
+    for eml in (True, False):
+        cfg = N.N3Config(cache_dir=str(cache), test="dry-run", heldout_task=4, eml=eml, **KW)
+        assert ("eml" in cfg.groups) == eml
 
 
 def test_config_refuses_mixed_modes():
@@ -709,6 +784,15 @@ def _slurm(tmp_path, cache, **kw):
                           text=True, timeout=1800)
 
 
+def test_carc_scripts_are_executable():
+    for name in ("n3.slurm", "submit_n3.sh"):
+        assert os.access(SLURM_DIR / name, os.X_OK), name
+        r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", f"scripts/carc/{name}"], capture_output=True,
+                           text=True)
+        if r.stdout.strip():                                                # tracked: the index must say 100755
+            assert r.stdout.split()[0] == "100755", r.stdout
+
+
 def test_slurm_unseen_jobs_refuse_without_the_unlock(cache, tmp_path):
     r = _slurm(tmp_path, cache, N3_TEST="unseen", N3_GROUP="layers")
     assert r.returncode != 0 and "N3_ALLOW_UNSEEN=1" in r.stdout + r.stderr
@@ -716,7 +800,7 @@ def test_slurm_unseen_jobs_refuse_without_the_unlock(cache, tmp_path):
                N3_CONFIRM="0123456789abcdef")
     assert r.returncode == 5 and "REFUSED" in r.stdout and "N3_CONFIRM does not match" in r.stdout
     r = _slurm(tmp_path, cache, N3_TEST="unseen", N3_GROUP="layers", N3_ALLOW_UNSEEN="1",
-               N3_CONFIRM=N.prereg_sha256()[:16])
+               N3_CONFIRM=N.prereg_sha256())
     assert r.returncode == 5 and "DRAFT" in r.stdout
     r = _slurm(tmp_path, cache, N3_TEST="unseen", N3_MODE="aggregate", N3_ALLOW_UNSEEN="1",
                N3_CONFIRM="0123456789abcdef")
@@ -779,6 +863,12 @@ def test_submit_script_sizes_groups_keeps_four_running_and_chains_the_aggregate(
     assert "N3_MODE=aggregate" in calls[6] and "--dependency=afterany:7001:7002:7003:7004:7005:7006" in calls[6]
     r = subprocess.run([_bash(), script, "--test", "unseen"], env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "N3_CONFIRM" in r.stderr
+    r = subprocess.run([_bash(), script, "--test", "unseen"], env={**env, "N3_CONFIRM": "ab" * 8},
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and "full 64-hex" in r.stderr                  # a prefix is not enough
+    r = subprocess.run([_bash(), script, "--test", "unseen", "--no-eml", "--dry-run"], env=env, capture_output=True,
+                       text=True)
+    assert r.returncode == 0 and "N3_NO_EML=1" in r.stdout and "N3_GROUP=eml" not in r.stdout
     r = subprocess.run([_bash(), script, "--test", "unseen", "--dry-run"], env=env, capture_output=True, text=True)
     assert r.returncode == 0 and "N3_TEST=unseen,N3_ALLOW_UNSEEN=1" in r.stdout and "afterany" in r.stdout
     r = subprocess.run([_bash(), script, "--safe-check", "--dry-run"], env=env, capture_output=True, text=True)
