@@ -121,7 +121,14 @@ estimates should be read with their CIs.
 - All results are reported, including detectors that lose.
 
 ## 8. Amendments
-(none)
+- **2026-11-30 18:52Z, after the unlock (deviation from section 7), decided by Akash.** Once the layers, avg and F3
+  jobs finished, and while the EM+L and SAFE jobs were still running, unseen results were read early for the sheet:
+  pooled and task-mean unseen ROC-AUC with CIs for L31, L12, avg, F3 and L32, plus the two co-primary tests, computed
+  from the saved scores with the runner's own statistics code. Conditions: no job cancelled, changed or resubmitted
+  because of what was seen (unchanged crash resubmits only, as section 7 allows); the EM+L and SAFE jobs run to
+  completion; the reported numbers come from the aggregate step, and if they differ from the early read the
+  aggregate wins and the difference is noted. The signed version (SHA-256 3d52812a…fc6d1, akash/n3-runner 2f8b0eb)
+  governs the run; this amendment is committed after the run completes so the run's hash check is unchanged.
 
 ## 9. Sign-off checklist (all met 2026-11-30)
 1. EM+L: LOTO results committed and cited (section 4) — done.
