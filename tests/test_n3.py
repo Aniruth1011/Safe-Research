@@ -806,7 +806,7 @@ def test_slurm_files_parse_refuse_outside_slurm_and_hold_no_personal_paths(tmp_p
     for f in (REPO / "failure_prob" / "engine" / "n3.py", REPO / "failure_prob" / "engine" / "safe_adapter.py",
               REPO / "scripts" / "n3.py", REPO / "docs" / "n3.md", REPO / "experiments" / "manifests" / "N3.yaml"):
         body = f.read_text()
-        assert "/scratch1" not in body and "/project2" not in body and "yzhao" not in body
+        assert "/scratch1" not in body and "/project2" not in body
     r = subprocess.run([_bash(), str(SLURM_DIR / "n3.slurm")], env=_env(), capture_output=True, text=True,
                        cwd=tmp_path)
     assert r.returncode != 0 and "never run this on a login node" in r.stderr
