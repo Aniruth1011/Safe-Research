@@ -1,0 +1,445 @@
+{
+  "provenance": {
+    "allow_unseen": true,
+    "cache_manifest_sha256": "4a671447e699ed321b4e104634e0dfde270b1540b5e8099db6e3f661848a122e",
+    "config_digest": "80fd66e4721dce0f",
+    "detectors": [
+      "A1",
+      "F-L",
+      "F-M",
+      "F-A",
+      "F-3",
+      "EMLF3",
+      "EMLscore",
+      "D1",
+      "D2",
+      "D4"
+    ],
+    "experiment": "N3_unseen_final",
+    "git_commit": "4619f8b9029ad25f6c0edf11199edcbdc08162ce",
+    "git_dirty": false,
+    "heldout_task": null,
+    "prereg_sha256": "3d52812ab6f33c8b3d802fd1515414b223c7622b5fd01e29ce4ebbd5046fc6d1",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "temporary": false,
+    "test": "unseen"
+  },
+  "run": {
+    "detectors": [
+      "A1",
+      "F-L",
+      "F-M",
+      "F-A",
+      "F-3",
+      "EMLF3",
+      "EMLscore",
+      "D1",
+      "D2",
+      "D4"
+    ],
+    "eml_included": true,
+    "evaluator": "b4: episode score = max step score over [0, min(length, task_min_step))",
+    "experiment": "N3_unseen_final",
+    "heldout_task": null,
+    "normalization": "per-dimension mean / population std over every step row (full length) of the training episodes (loto.fold_stats), applied as (x - mean) / max(std, 1e-6); norm_stats/ never read",
+    "pool": "mean",
+    "prereg_sha256": "3d52812ab6f33c8b3d802fd1515414b223c7622b5fd01e29ce4ebbd5046fc6d1",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "settings": {
+      "A1": {
+        "kind": "B6 single layer",
+        "layer": 32,
+        "probe": "framework_mlp",
+        "probe_settings": {
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "es_monitor": "loss",
+          "hidden_dim": 64,
+          "lr": 0.0003
+        }
+      },
+      "D1": {
+        "eval_rng_splits": 2,
+        "kind": "SAFE baseline (in-process adapter)",
+        "layer": 32,
+        "model": {
+          "batch_size": 64,
+          "cumsum": true,
+          "dropout": 0.0,
+          "final_act_layer": "sigmoid",
+          "grad_max_norm": null,
+          "hidden_dim": 256,
+          "init_weight_scale": 1.0,
+          "lambda_fail": 1.0,
+          "lambda_reg": 1.0,
+          "lambda_success": 1.0,
+          "lr": 0.0003,
+          "lr_gamma": 1.0,
+          "lr_step_size": 300,
+          "n_epochs": 1000,
+          "n_history_steps": 1,
+          "n_layers": 2,
+          "name": "indep",
+          "optimizer": "adam",
+          "rmean": false,
+          "threshold": 50.0,
+          "use_threshold": false,
+          "use_time_weighting": false,
+          "warmup_steps": 0,
+          "weight_decay": 0.01
+        },
+        "normalize": false,
+        "roc_every": 25,
+        "source": "C1 winner (experiments/manifests/C1_safe_mlp.yaml): SAFE IndepModel, raw L32"
+      },
+      "D2": {
+        "eval_rng_splits": 2,
+        "kind": "SAFE baseline (in-process adapter)",
+        "layer": 32,
+        "model": {
+          "batch_size": 64,
+          "cumsum": true,
+          "dropout": 0.0,
+          "final_act_layer": "sigmoid",
+          "grad_max_norm": null,
+          "hidden_dim": 256,
+          "init_weight_scale": 1.0,
+          "lambda_fail": 1.0,
+          "lambda_reg": 0.01,
+          "lambda_success": 1.0,
+          "lr": 0.0001,
+          "lr_gamma": 1.0,
+          "lr_step_size": 300,
+          "n_epochs": 1000,
+          "n_history_steps": 1,
+          "n_layers": 2,
+          "name": "indep",
+          "optimizer": "adam",
+          "rmean": false,
+          "threshold": 50.0,
+          "use_threshold": false,
+          "use_time_weighting": false,
+          "warmup_steps": 0,
+          "weight_decay": 0.01
+        },
+        "normalize": true,
+        "roc_every": 25,
+        "source": "C1-norm winner (experiments/manifests/C1_safe_mlp_norm.yaml, branch akash/c1-normalized): SAFE IndepModel, L32 z-scored with the training episodes' statistics"
+      },
+      "D4": {
+        "eval_rng_splits": 2,
+        "kind": "SAFE baseline (in-process adapter)",
+        "layer": 32,
+        "model": {
+          "batch_size": 512,
+          "cumsum": true,
+          "distance": "cosine",
+          "dropout": 0.0,
+          "grad_max_norm": null,
+          "init_weight_scale": 1.0,
+          "lambda_fail": 1.0,
+          "lambda_reg": 1.0,
+          "lambda_success": 1.0,
+          "lr": 0.001,
+          "lr_gamma": 1.0,
+          "lr_step_size": 300,
+          "n_clusters": 16,
+          "n_epochs": 1,
+          "name": "embed",
+          "optimizer": "adam",
+          "pca_dim": 64,
+          "rmean": "???",
+          "topk": 10,
+          "use_success_only": false,
+          "use_time_weighting": false,
+          "warmup_steps": 0,
+          "weight_decay": 0.01
+        },
+        "normalize": false,
+        "roc_every": 25,
+        "source": "C3 winner (experiments/manifests/C3_cosine_knn.yaml): SAFE EmbedModel, cosine k-NN, raw L32, bank = every training timestep (deterministic)"
+      },
+      "EMLF3": {
+        "em_candidates": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20
+        ],
+        "f3_settings": {
+          "aggregation": "max",
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "evaluator": "failure_prob.engine.episode_metrics:make_evaluator",
+          "grad_clip": 0.0,
+          "head": "mlp",
+          "hidden_dim": 64,
+          "horizon": "task_min_step",
+          "init_weights": null,
+          "layers": "[em*, late*]",
+          "learn_weights": true,
+          "lr": 0.0003,
+          "model": "static_weight_fusion",
+          "normalize": true,
+          "proj_dim": 64,
+          "train_horizon": "full",
+          "weight_decay": 0.0
+        },
+        "kind": "EM+L",
+        "late_candidates": [
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33
+        ],
+        "selection": "inner LOTO over the training tasks (B6 probe, B4, pooled inner OOF ROC-AUC, mean over seeds), then frozen",
+        "tie_rule": "argmax of the seed-mean inner pooled ROC-AUC; candidates within 0.1 pp (0.001) of the best are tied and the later layer wins"
+      },
+      "EMLscore": {
+        "combination": "mean of the two probes' step scores, each z-scored with the mean / population std of its step scores over every step of the training episodes; B4 max",
+        "em_candidates": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20
+        ],
+        "kind": "EM+L",
+        "late_candidates": [
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33
+        ],
+        "probe": "framework_mlp",
+        "probe_settings": {
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "es_monitor": "loss",
+          "hidden_dim": 64,
+          "lr": 0.0003
+        },
+        "selection": "inner LOTO over the training tasks (B6 probe, B4, pooled inner OOF ROC-AUC, mean over seeds), then frozen",
+        "tie_rule": "argmax of the seed-mean inner pooled ROC-AUC; candidates within 0.1 pp (0.001) of the best are tied and the later layer wins"
+      },
+      "F-3": {
+        "f3_settings": {
+          "aggregation": "max",
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "evaluator": "failure_prob.engine.episode_metrics:make_evaluator",
+          "grad_clip": 0.0,
+          "head": "mlp",
+          "hidden_dim": 64,
+          "horizon": "task_min_step",
+          "init_weights": null,
+          "layers": [
+            3,
+            21,
+            31
+          ],
+          "learn_weights": true,
+          "lr": 0.0003,
+          "model": "static_weight_fusion",
+          "normalize": true,
+          "proj_dim": 64,
+          "train_horizon": "full",
+          "weight_decay": 0.0
+        },
+        "kind": "F3 static-weight fusion (fusion_runner)",
+        "source": "docs/results/fusion_F1_F2_F3_F6.md row 21"
+      },
+      "F-A": {
+        "avg_definition": "mean over layers 1-31 and 33 (all but the embeddings and the final post-norm layer) of the training-z-scored layers (depth sweep S5, LOTO avg)",
+        "kind": "B6 on the all-layer average",
+        "probe": "framework_mlp",
+        "probe_settings": {
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "es_monitor": "loss",
+          "hidden_dim": 64,
+          "lr": 0.0003
+        }
+      },
+      "F-L": {
+        "kind": "B6 single layer",
+        "layer": 31,
+        "probe": "framework_mlp",
+        "probe_settings": {
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "es_monitor": "loss",
+          "hidden_dim": 64,
+          "lr": 0.0003
+        }
+      },
+      "F-M": {
+        "kind": "B6 single layer",
+        "layer": 12,
+        "probe": "framework_mlp",
+        "probe_settings": {
+          "batch_size": 8,
+          "dropout": 0.1,
+          "early_stopping_patience": 10,
+          "epochs": 150,
+          "es_holdout_fraction": 0.15,
+          "es_min_delta": 0.0,
+          "es_monitor": "loss",
+          "hidden_dim": 64,
+          "lr": 0.0003
+        }
+      }
+    },
+    "statistics": {
+      "bootstrap_resamples": 10000,
+      "bootstrap_seed": 0,
+      "intervals": "percentile",
+      "p_value": "two-sided, 2 x smaller tail share",
+      "primary": [
+        [
+          "test 1",
+          "F-L",
+          "A1",
+          "roc_auc"
+        ],
+        [
+          "test 2",
+          "F-M",
+          "A1",
+          "roc_auc_taskmean"
+        ]
+      ],
+      "primary_alpha": 0.025,
+      "primary_ci": 0.975,
+      "secondary_alpha": 0.05,
+      "secondary_ci": 0.95,
+      "secondary_holm": [
+        [
+          "F-M",
+          "A1",
+          "roc_auc"
+        ],
+        [
+          "F-A",
+          "A1",
+          "roc_auc"
+        ],
+        [
+          "F-3",
+          "A1",
+          "roc_auc"
+        ],
+        [
+          "F-L",
+          "F-3",
+          "roc_auc"
+        ],
+        [
+          "F-L",
+          "D1",
+          "roc_auc"
+        ],
+        [
+          "A1",
+          "D1",
+          "roc_auc"
+        ],
+        [
+          "EMLF3",
+          "A1",
+          "roc_auc_taskmean"
+        ],
+        [
+          "EMLscore",
+          "A1",
+          "roc_auc_taskmean"
+        ],
+        [
+          "EMLscore",
+          "A1",
+          "roc_auc"
+        ]
+      ],
+      "seed_average": "metric averaged over the seeds inside each resample",
+      "strata": "task x outcome"
+    },
+    "temporary": false,
+    "test": "unseen",
+    "test_split": "unseen_test",
+    "test_tasks": [
+      0,
+      3,
+      5
+    ],
+    "train": "all train + seen_val episodes of the seen tasks"
+  }
+}
